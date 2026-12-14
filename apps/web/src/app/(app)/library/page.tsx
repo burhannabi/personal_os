@@ -2,7 +2,8 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, Lock, Search } from "lucide-react";
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import { DocumentInspectorPanel } from "@/components/library/document-inspector-panel";
 import { formatBytes, truncateHash } from "@/components/library/formatters";
 import { ProjectSidebarPanel } from "@/components/library/project-sidebar-panel";
@@ -27,13 +28,16 @@ const SOURCE_TYPE_OPTIONS = [
 
 const PAGE_SIZE = 15;
 
-export default function KnowledgeLibraryPage() {
+function KnowledgeLibraryContent() {
   const queryClient = useQueryClient();
+  const searchParams = useSearchParams();
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [sourceTypeFilter, setSourceTypeFilter] = useState("");
   const [searchText, setSearchText] = useState("");
   const [offset, setOffset] = useState(0);
-  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
+  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(() =>
+    searchParams.get("doc"),
+  );
 
   const projectsQuery = useQuery({
     queryKey: ["projects", "list"],
@@ -262,5 +266,15 @@ export default function KnowledgeLibraryPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function KnowledgeLibraryPage() {
+  return (
+    <Suspense
+      fallback={<div className="p-6 text-sm text-[var(--muted)]">Loading Knowledge Library...</div>}
+    >
+      <KnowledgeLibraryContent />
+    </Suspense>
   );
 }

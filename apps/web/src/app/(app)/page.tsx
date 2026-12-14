@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Database, FolderOpen, Lock, ShieldCheck, UserCheck } from "lucide-react";
+import { Database, FolderOpen, Lock, MessageSquare, ShieldCheck, UserCheck } from "lucide-react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -39,23 +39,30 @@ export default function DashboardPage() {
             Welcome, {user?.full_name || user?.email}
           </h1>
           <p className="mt-1 text-sm text-[var(--muted)]">
-            Authenticated local-first workspace. Identity, Projects, and Knowledge Library are
-            active.
+            Authenticated local-first workspace. Identity, Projects, Knowledge Library, and AI
+            Workspace are active.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link
-            href="/library"
+            href="/workspace"
             className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-500"
           >
+            <MessageSquare className="h-3.5 w-3.5" />
+            Open AI Workspace
+          </Link>
+          <Link
+            href="/library"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-medium text-white hover:bg-[var(--surface-elevated)]"
+          >
             <FolderOpen className="h-3.5 w-3.5" />
-            Open Knowledge Library
+            Knowledge Library
           </Link>
           <Link
             href="/settings"
             className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-medium text-white hover:bg-[var(--surface-elevated)]"
           >
-            View Security & Audit Log
+            Security & Audit
           </Link>
         </div>
       </div>

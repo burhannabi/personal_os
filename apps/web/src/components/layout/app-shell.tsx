@@ -23,12 +23,12 @@ import { useAuthStore } from "@/stores/auth-store";
 
 const NAV_ITEMS = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard, active: true },
+  { href: "/workspace", label: "AI Workspace", icon: MessageSquare, active: true },
   { href: "/library", label: "Knowledge Library", icon: FolderOpen, active: true },
   { href: "/settings", label: "Settings & Security", icon: ShieldCheck, active: true },
 ] as const;
 
 const UPCOMING_NAV = [
-  { label: "AI Workspace", icon: MessageSquare, tag: "Slice 3" },
   { label: "Memory Center", icon: Brain, tag: "Phase 3" },
   { label: "Knowledge Graph", icon: Network, tag: "Phase 5" },
   { label: "Timeline", icon: Clock, tag: "Phase 5" },
@@ -156,6 +156,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Link href="/" className="text-xs text-[var(--muted)] hover:text-white">
               Dashboard
             </Link>
+            <Link href="/workspace" className="text-xs text-[var(--muted)] hover:text-white">
+              Workspace
+            </Link>
             <Link href="/library" className="text-xs text-[var(--muted)] hover:text-white">
               Library
             </Link>
@@ -165,7 +168,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="hidden items-center gap-2 text-xs text-[var(--muted)] md:flex">
-            <span>Phase 1 · Identity, Projects & Knowledge Library</span>
+            <span>Phase 1 · Identity, Knowledge Library & AI Workspace</span>
           </div>
 
           <div className="flex items-center gap-3">

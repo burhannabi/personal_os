@@ -20,6 +20,8 @@ const ACTION_FILTERS = [
   { value: "document.version_create", label: "document.version_create" },
   { value: "document.update", label: "document.update" },
   { value: "document.delete", label: "document.delete" },
+  { value: "chat.turn_start", label: "chat.turn_start" },
+  { value: "conversation.delete", label: "conversation.delete" },
 ] as const;
 
 const PAGE_SIZE = 10;

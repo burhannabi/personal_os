@@ -127,3 +127,61 @@ export interface UpdateDocumentPayload {
   project_id?: string | null;
   is_confidential?: boolean;
 }
+
+export interface CitationRef {
+  document_id: string;
+  title: string;
+  source_type: string;
+  version: number;
+}
+
+export interface MessageItem {
+  id: string;
+  conversation_id: string;
+  role: "user" | "assistant" | string;
+  content: string;
+  run_id: string | null;
+  citations_json: CitationRef[] | null;
+  created_at: string;
+}
+
+export interface ChatRequest {
+  message: string;
+  conversation_id?: string | null;
+  project_id?: string | null;
+}
+
+export interface ChatStartResponse {
+  conversation_id: string;
+  run_id: string;
+  user_message: MessageItem;
+  status: "running";
+}
+
+export interface ConversationItem {
+  id: string;
+  user_id: string;
+  project_id: string | null;
+  title: string;
+  message_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationDetail extends ConversationItem {
+  messages: MessageItem[];
+}
+
+export interface ConversationListResponse {
+  items: ConversationItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface SseStepEvent {
+  step: string;
+  label: string;
+  status: "in_progress" | "completed" | string;
+  matched_documents?: number;
+}

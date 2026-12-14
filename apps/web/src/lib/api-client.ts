@@ -3,6 +3,10 @@ import { useAuthStore } from "@/stores/auth-store";
 import type {
   ApiErrorEnvelope,
   AuditLogListResponse,
+  ChatRequest,
+  ChatStartResponse,
+  ConversationDetail,
+  ConversationListResponse,
   CreateProjectPayload,
   DocumentDetail,
   DocumentListResponse,
@@ -249,6 +253,36 @@ export const documentsApi = {
   getContent: (documentId: string) => apiFetchBlob(`/api/v1/documents/${documentId}/content`),
   remove: (documentId: string) =>
     apiFetch<void>(`/api/v1/documents/${documentId}`, {
+      method: "DELETE",
+    }),
+};
+
+export const chatApi = {
+  start: (payload: ChatRequest) =>
+    apiFetch<ChatStartResponse>("/api/v1/chat", {
+      method: "POST",
+      body: payload,
+    }),
+};
+
+export const conversationsApi = {
+  list: (params: { projectId?: string; limit?: number; offset?: number } = {}) => {
+    const query = new URLSearchParams();
+    if (params.projectId) query.set("project_id", params.projectId);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    return apiFetch<ConversationListResponse>(`/api/v1/conversations${qs ? `?${qs}` : ""}`);
+  },
+  get: (conversationId: string) =>
+    apiFetch<ConversationDetail>(`/api/v1/conversations/${conversationId}`),
+  update: (conversationId: string, payload: { title?: string; project_id?: string | null }) =>
+    apiFetch<ConversationDetail>(`/api/v1/conversations/${conversationId}`, {
+      method: "PATCH",
+      body: payload,
+    }),
+  remove: (conversationId: string) =>
+    apiFetch<void>(`/api/v1/conversations/${conversationId}`, {
       method: "DELETE",
     }),
 };

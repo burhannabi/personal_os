@@ -8,6 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.audit import router as audit_router
 from app.api.v1.auth import router as auth_router
+from app.api.v1.chat import router as chat_router
+from app.api.v1.conversations import router as conversations_router
 from app.api.v1.documents import router as documents_router
 from app.api.v1.health import router as health_router
 from app.api.v1.projects import router as projects_router
@@ -16,6 +18,7 @@ from app.core.database import build_engine, build_session_factory
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
+from app.services.run_stream_broker import RunStreamBroker
 
 
 @asynccontextmanager
@@ -23,11 +26,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Initialize and cleanly dispose shared async resources."""
     settings: Settings = app.state.settings
     engine = build_engine(settings)
+    broker = RunStreamBroker()
     app.state.db_engine = engine
     app.state.session_factory = build_session_factory(engine)
+    app.state.run_broker = broker
     try:
         yield
     finally:
+        await broker.shutdown()
         await engine.dispose()
 
 
@@ -52,7 +58,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         allow_origins=settings.cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Last-Event-ID"],
     )
 
     register_exception_handlers(app)
@@ -64,6 +70,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     app.include_router(audit_router, prefix="/api/v1")
     app.include_router(projects_router, prefix="/api/v1")
     app.include_router(documents_router, prefix="/api/v1")
+    app.include_router(chat_router, prefix="/api/v1")
+    app.include_router(conversations_router, prefix="/api/v1")
 
     return app
 

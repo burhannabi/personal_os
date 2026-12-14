@@ -1,0 +1,139 @@
+"use client";
+
+import { Bot, CheckCircle2, FileText, Loader2, Sparkles, User as UserIcon } from "lucide-react";
+import Link from "next/link";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/cn";
+import type { CitationRef, MessageItem, SseStepEvent } from "@/types/api";
+
+interface ChatMessageListProps {
+  messages: MessageItem[];
+  isStreaming: boolean;
+  activeSteps: SseStepEvent[];
+  streamingContent: string;
+  streamingCitations: CitationRef[];
+}
+
+export function ChatMessageList({
+  messages,
+  isStreaming,
+  activeSteps,
+  streamingContent,
+  streamingCitations,
+}: ChatMessageListProps) {
+  if (messages.length === 0 && !isStreaming) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border)] p-10 text-center">
+        <Sparkles className="h-8 w-8 text-blue-400" />
+        <h3 className="mt-3 text-base font-semibold text-white">Start a Workspace Conversation</h3>
+        <p className="mt-1 max-w-md text-xs text-[var(--muted)]">
+          Ask about your projects or uploaded documents. Turns persist in PostgreSQL and stream
+          real-time execution steps, tokens, and source citations over SSE.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {messages.map((msg) => {
+        const isUser = msg.role === "user";
+        return (
+          <div
+            key={msg.id}
+            className={cn(
+              "rounded-xl border p-4",
+              isUser
+                ? "border-blue-500/30 bg-blue-950/25"
+                : "border-[var(--border)] bg-[var(--surface-elevated)]/70",
+            )}
+          >
+            <div className="mb-2 flex items-center justify-between text-xs text-[var(--muted)]">
+              <span className="flex items-center gap-1.5 font-medium text-white">
+                {isUser ? (
+                  <UserIcon className="h-3.5 w-3.5 text-blue-400" />
+                ) : (
+                  <Bot className="h-3.5 w-3.5 text-emerald-400" />
+                )}
+                {isUser ? "You" : "Personal AI OS"}
+              </span>
+              <span>{new Date(msg.created_at).toLocaleTimeString()}</span>
+            </div>
+
+            <div className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--foreground)]">
+              {msg.content}
+            </div>
+
+            {msg.citations_json && msg.citations_json.length > 0 ? (
+              <CitationStrip citations={msg.citations_json} />
+            ) : null}
+          </div>
+        );
+      })}
+
+      {isStreaming ? (
+        <div
+          data-testid="streaming-assistant-turn"
+          className="rounded-xl border border-blue-500/40 bg-[var(--surface-elevated)] p-4"
+        >
+          <div className="mb-3 flex items-center justify-between text-xs">
+            <span className="flex items-center gap-1.5 font-medium text-white">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-400" />
+              Personal AI OS · Streaming
+            </span>
+            <Badge variant="info">SSE Active</Badge>
+          </div>
+
+          {activeSteps.length > 0 ? (
+            <div className="mb-3 flex flex-wrap gap-2">
+              {activeSteps.map((step) => (
+                <div
+                  key={step.step}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] text-[var(--muted)]"
+                >
+                  {step.status === "completed" ? (
+                    <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                  ) : (
+                    <Loader2 className="h-3 w-3 animate-spin text-blue-400" />
+                  )}
+                  <span>{step.label}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--foreground)]">
+            {streamingContent || "Preparing response..."}
+          </div>
+
+          {streamingCitations.length > 0 ? <CitationStrip citations={streamingCitations} /> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function CitationStrip({ citations }: { citations: CitationRef[] }) {
+  return (
+    <div className="mt-3 border-t border-[var(--border)] pt-3">
+      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+        Supporting Sources
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {citations.map((cit) => (
+          <Link
+            key={`${cit.document_id}-v${cit.version}`}
+            href={`/library?doc=${encodeURIComponent(cit.document_id)}`}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs text-blue-300 transition-colors hover:border-blue-500/60 hover:bg-blue-500/10"
+          >
+            <FileText className="h-3 w-3" />
+            <span>{cit.title}</span>
+            <span className="text-[10px] text-[var(--muted)]">
+              {cit.source_type} · v{cit.version}
+            </span>
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
+}
