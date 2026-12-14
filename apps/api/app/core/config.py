@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     qdrant_url: str = "http://127.0.0.1:6333"
     qdrant_api_key: SecretStr | None = None
     qdrant_collection_name: str = "personal_os_chunks"
+    qdrant_memory_collection_name: str = "personal_os_memories"
     qdrant_timeout_seconds: float = 5.0
 
     ollama_enabled: bool = True
@@ -59,6 +60,8 @@ class Settings(BaseSettings):
     retrieval_rerank_mode: Literal["heuristic", "ollama", "off"] = "heuristic"
     retrieval_max_retries: int = 1
     verification_llm_enabled: bool = False
+    memory_auto_approve_threshold: float = 0.85
+    memory_llm_extraction_enabled: bool = False
 
     @property
     def database_url(self) -> str:

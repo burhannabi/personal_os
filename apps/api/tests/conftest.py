@@ -32,6 +32,7 @@ def _test_settings(upload_dir: Path) -> Settings:
         qdrant_enabled=False,
         ollama_enabled=False,
         qdrant_collection_name="personal_os_chunks_test",
+        qdrant_memory_collection_name="personal_os_memories_test",
         log_level="WARNING",
     )
 
@@ -63,11 +64,18 @@ async def test_settings(tmp_path: Path) -> Settings:
     return settings
 
 
+_SCHEMA_RESET_DONE = False
+
+
 @pytest.fixture
 async def db_engine(test_settings: Settings) -> AsyncIterator[AsyncEngine]:
     """Ensure clean schema tables before each test and dispose engine afterward."""
+    global _SCHEMA_RESET_DONE
     engine = create_async_engine(test_settings.database_url, pool_pre_ping=True)
     async with engine.begin() as conn:
+        if not _SCHEMA_RESET_DONE:
+            await conn.run_sync(Base.metadata.drop_all)
+            _SCHEMA_RESET_DONE = True
         await conn.run_sync(Base.metadata.create_all)
         table_names = ", ".join(f'"{t.name}"' for t in reversed(Base.metadata.sorted_tables))
         if table_names:

@@ -11,7 +11,7 @@ from app.ai.ollama_client import OllamaClient
 from app.api.deps import get_app_settings, get_current_user
 from app.core.config import Settings
 from app.core.database import get_db_session
-from app.ingestion.vector_store import QdrantVectorStore
+from app.ingestion.vector_store import QdrantMemoryStore, QdrantVectorStore
 from app.models.user import User
 from app.schemas.conversation import ChatRequest, ChatStartResponse
 from app.services.conversation_service import ConversationService, stream_run_sse
@@ -51,12 +51,16 @@ async def start_chat_turn(
         vector_store=cast(
             QdrantVectorStore | None, getattr(request.app.state, "vector_store", None)
         ),
+        memory_store=cast(
+            QdrantMemoryStore | None, getattr(request.app.state, "memory_store", None)
+        ),
     )
     return await service.start_chat_turn(
         user_id=current_user.id,
         payload=payload,
         session_factory=session_factory,
         broker=broker,
+        auto_memory_extraction=current_user.auto_memory_extraction,
     )
 
 

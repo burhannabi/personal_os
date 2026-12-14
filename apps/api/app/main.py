@@ -13,6 +13,7 @@ from app.api.v1.chat import router as chat_router
 from app.api.v1.conversations import router as conversations_router
 from app.api.v1.documents import router as documents_router
 from app.api.v1.health import router as health_router
+from app.api.v1.memories import router as memories_router
 from app.api.v1.projects import router as projects_router
 from app.api.v1.search import router as search_router
 from app.core.config import Settings, get_settings
@@ -20,7 +21,7 @@ from app.core.database import build_engine, build_session_factory
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
-from app.ingestion.vector_store import build_vector_store
+from app.ingestion.vector_store import build_memory_vector_store, build_vector_store
 from app.services.run_stream_broker import RunStreamBroker
 
 
@@ -35,6 +36,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.run_broker = broker
     app.state.ollama_client = build_ollama_client(settings)
     app.state.vector_store = build_vector_store(settings)
+    app.state.memory_store = build_memory_vector_store(settings)
     try:
         yield
     finally:
@@ -78,6 +80,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     app.include_router(chat_router, prefix="/api/v1")
     app.include_router(conversations_router, prefix="/api/v1")
     app.include_router(search_router, prefix="/api/v1")
+    app.include_router(memories_router, prefix="/api/v1")
 
     return app
 

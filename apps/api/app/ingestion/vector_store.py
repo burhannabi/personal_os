@@ -11,6 +11,7 @@ from qdrant_client import AsyncQdrantClient, models
 
 from app.core.config import Settings
 from app.models.document import Chunk
+from app.models.memory import Memory
 
 
 class VectorStoreError(Exception):
@@ -47,6 +48,27 @@ class VectorHit:
     is_confidential: bool
     current_version: int
     score: float
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryVectorHit:
+    """Dense vector similarity search hit for a structured memory item."""
+
+    memory_id: UUID
+    user_id: UUID
+    project_id: UUID | None
+    memory_type: str
+    content: str
+    is_confidential: bool
+    score: float
+
+
+def format_memory_for_embedding(memory: Memory) -> str:
+    """Format structured memory triple and canonical text for embedding."""
+    return (
+        f"[{memory.memory_type}] {memory.subject} {memory.predicate} "
+        f"{memory.object}: {memory.content}"
+    )
 
 
 def format_chunk_for_embedding(
@@ -92,8 +114,8 @@ def _document_filter(document_id: UUID) -> models.Filter:
     )
 
 
-class QdrantVectorStore:
-    """Async Qdrant client wrapper enforcing user isolation, scope sync, and cascading deletes."""
+class _BaseQdrantStore:
+    """Shared async client, health check, collection setup, and keyword deletion helpers."""
 
     def __init__(
         self,
@@ -129,7 +151,7 @@ class QdrantVectorStore:
             await owned.close()
 
     async def health(self) -> QdrantHealth:
-        """Probe Qdrant reachability and inspect chunk collection statistics safely."""
+        """Probe Qdrant reachability and inspect collection statistics safely."""
         if not self._enabled:
             return QdrantHealth(
                 enabled=False,
@@ -168,8 +190,13 @@ class QdrantVectorStore:
                 error=str(exc),
             )
 
-    async def ensure_collection(self, vector_size: int) -> None:
-        """Ensure Qdrant collection and payload keyword indexes exist with matching dimensions."""
+    async def _ensure_collection_with_indexes(
+        self,
+        *,
+        vector_size: int,
+        keyword_fields: Sequence[str],
+        float_fields: Sequence[str] = (),
+    ) -> None:
         if not self._enabled:
             return
         if vector_size <= 0:
@@ -195,31 +222,24 @@ class QdrantVectorStore:
                         distance=models.Distance.COSINE,
                     ),
                 )
-                for field_name in (
-                    "user_id",
-                    "document_id",
-                    "project_id",
-                    "source_type",
-                    "access_scope",
-                    "chunk_id",
-                ):
+                for field_name in keyword_fields:
                     await client.create_payload_index(
                         collection_name=self._collection_name,
                         field_name=field_name,
                         field_schema=models.PayloadSchemaType.KEYWORD,
                     )
-                await client.create_payload_index(
-                    collection_name=self._collection_name,
-                    field_name="created_at_ts",
-                    field_schema=models.PayloadSchemaType.FLOAT,
-                )
+                for field_name in float_fields:
+                    await client.create_payload_index(
+                        collection_name=self._collection_name,
+                        field_name=field_name,
+                        field_schema=models.PayloadSchemaType.FLOAT,
+                    )
         except VectorStoreError:
             raise
         except Exception as exc:
             raise VectorStoreError(f"Failed to ensure Qdrant collection: {exc}") from exc
 
-    async def delete_document_vectors(self, document_id: UUID) -> None:
-        """Remove all Qdrant vector points associated with document_id."""
+    async def _delete_by_keyword(self, key: str, value: str) -> None:
         if not self._enabled:
             return
         try:
@@ -228,11 +248,42 @@ class QdrantVectorStore:
                     return
                 await client.delete(
                     collection_name=self._collection_name,
-                    points_selector=models.FilterSelector(filter=_document_filter(document_id)),
+                    points_selector=models.FilterSelector(
+                        filter=models.Filter(
+                            must=[
+                                models.FieldCondition(key=key, match=models.MatchValue(value=value))
+                            ]
+                        )
+                    ),
                     wait=True,
                 )
         except Exception as exc:
-            raise VectorStoreError(f"Failed deleting Qdrant vectors: {exc}") from exc
+            raise VectorStoreError(
+                f"Failed deleting Qdrant points for {key}={value}: {exc}"
+            ) from exc
+
+
+class QdrantVectorStore(_BaseQdrantStore):
+    """Async Qdrant client wrapper enforcing user isolation, scope sync, and cascading deletes."""
+
+    async def ensure_collection(self, vector_size: int) -> None:
+        """Ensure Qdrant collection and payload keyword indexes exist with matching dimensions."""
+        await self._ensure_collection_with_indexes(
+            vector_size=vector_size,
+            keyword_fields=(
+                "user_id",
+                "document_id",
+                "project_id",
+                "source_type",
+                "access_scope",
+                "chunk_id",
+            ),
+            float_fields=("created_at_ts",),
+        )
+
+    async def delete_document_vectors(self, document_id: UUID) -> None:
+        """Remove all Qdrant vector points associated with document_id."""
+        await self._delete_by_keyword("document_id", str(document_id))
 
     async def upsert_document_chunks(
         self,
@@ -482,6 +533,139 @@ def build_vector_store(settings: Settings) -> QdrantVectorStore:
     return QdrantVectorStore(
         url=settings.qdrant_url,
         collection_name=settings.qdrant_collection_name,
+        api_key=api_key,
+        enabled=settings.qdrant_enabled,
+        timeout_seconds=settings.qdrant_timeout_seconds,
+    )
+
+
+class QdrantMemoryStore(_BaseQdrantStore):
+    """Qdrant vector store for active structured long-term memories."""
+
+    async def ensure_collection(self, vector_size: int) -> None:
+        """Ensure Qdrant memory collection and payload indexes exist."""
+        await self._ensure_collection_with_indexes(
+            vector_size=vector_size,
+            keyword_fields=("user_id", "memory_id", "project_id", "memory_type", "status"),
+        )
+
+    async def upsert_memory(self, memory: Memory, vector: Sequence[float]) -> None:
+        """Upsert or refresh a single memory point in Qdrant."""
+        if not self._enabled or not vector:
+            return
+        await self.ensure_collection(len(vector))
+        payload: dict[str, Any] = {
+            "memory_id": str(memory.id),
+            "user_id": str(memory.user_id),
+            "project_id": str(memory.project_id) if memory.project_id else None,
+            "memory_type": memory.memory_type,
+            "status": memory.status,
+            "is_confidential": memory.is_confidential,
+            "subject": memory.subject,
+            "predicate": memory.predicate,
+            "object": memory.object,
+            "content": memory.content,
+            "confidence": float(memory.confidence),
+        }
+        try:
+            async with self._use_client() as client:
+                await client.upsert(
+                    collection_name=self._collection_name,
+                    points=[
+                        models.PointStruct(
+                            id=str(memory.id),
+                            vector=[float(v) for v in vector],
+                            payload=payload,
+                        )
+                    ],
+                    wait=True,
+                )
+        except Exception as exc:
+            raise VectorStoreError(f"Failed upserting Qdrant memory point: {exc}") from exc
+
+    async def delete_memory_vector(self, memory_id: UUID) -> None:
+        """Remove vector point associated with memory_id."""
+        await self._delete_by_keyword("memory_id", str(memory_id))
+
+    async def delete_all_user_memories(self, user_id: UUID) -> None:
+        """Remove all memory vector points owned by user_id."""
+        await self._delete_by_keyword("user_id", str(user_id))
+
+    async def search_memories(
+        self,
+        *,
+        user_id: UUID,
+        query_vector: Sequence[float],
+        project_id: UUID | None = None,
+        include_confidential: bool = False,
+        limit: int = 8,
+    ) -> list[MemoryVectorHit]:
+        """Search active semantic memories scoped to user_id and project."""
+        if not self._enabled or not query_vector:
+            return []
+
+        must_conditions: list[models.Condition] = [
+            models.FieldCondition(key="user_id", match=models.MatchValue(value=str(user_id))),
+            models.FieldCondition(key="status", match=models.MatchValue(value="active")),
+        ]
+        if project_id is not None:
+            must_conditions.append(
+                models.FieldCondition(
+                    key="project_id",
+                    match=models.MatchValue(value=str(project_id)),
+                )
+            )
+
+        must_not_conditions: list[models.Condition] = []
+        if not include_confidential:
+            must_not_conditions.append(
+                models.FieldCondition(key="is_confidential", match=models.MatchValue(value=True))
+            )
+
+        try:
+            async with self._use_client() as client:
+                if not await client.collection_exists(self._collection_name):
+                    return []
+                response = await client.query_points(
+                    collection_name=self._collection_name,
+                    query=[float(v) for v in query_vector],
+                    query_filter=models.Filter(
+                        must=must_conditions,
+                        must_not=must_not_conditions or None,
+                    ),
+                    limit=limit,
+                    with_payload=True,
+                )
+        except Exception as exc:
+            raise VectorStoreError(f"Qdrant memory search failed: {exc}") from exc
+
+        hits: list[MemoryVectorHit] = []
+        for point in response.points:
+            payload = point.payload or {}
+            memory_id = _parse_optional_uuid(payload.get("memory_id") or str(point.id))
+            uid = _parse_optional_uuid(payload.get("user_id"))
+            if memory_id is None or uid is None:
+                continue
+            hits.append(
+                MemoryVectorHit(
+                    memory_id=memory_id,
+                    user_id=uid,
+                    project_id=_parse_optional_uuid(payload.get("project_id")),
+                    memory_type=str(payload.get("memory_type") or "semantic"),
+                    content=str(payload.get("content") or ""),
+                    is_confidential=bool(payload.get("is_confidential", False)),
+                    score=float(point.score),
+                )
+            )
+        return hits
+
+
+def build_memory_vector_store(settings: Settings) -> QdrantMemoryStore:
+    """Create configured QdrantMemoryStore instance from application settings."""
+    api_key = settings.qdrant_api_key.get_secret_value() if settings.qdrant_api_key else None
+    return QdrantMemoryStore(
+        url=settings.qdrant_url,
+        collection_name=settings.qdrant_memory_collection_name,
         api_key=api_key,
         enabled=settings.qdrant_enabled,
         timeout_seconds=settings.qdrant_timeout_seconds,

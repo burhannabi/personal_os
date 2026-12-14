@@ -26,6 +26,13 @@ const ACTION_FILTERS = [
   { value: "chat.turn_start", label: "chat.turn_start" },
   { value: "chat.prompt_injection_flagged", label: "chat.prompt_injection_flagged" },
   { value: "conversation.delete", label: "conversation.delete" },
+  { value: "memory.create", label: "memory.create" },
+  { value: "memory.update", label: "memory.update" },
+  { value: "memory.supersede", label: "memory.supersede" },
+  { value: "memory.merge", label: "memory.merge" },
+  { value: "memory.export", label: "memory.export" },
+  { value: "memory.delete", label: "memory.delete" },
+  { value: "memory.purge_all", label: "memory.purge_all" },
 ] as const;
 
 const PAGE_SIZE = 10;

@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import {
+  Brain,
   Cpu,
   Database,
   FolderOpen,
@@ -70,6 +71,13 @@ export default function DashboardPage() {
           >
             <FolderOpen className="h-3.5 w-3.5" />
             Knowledge Library
+          </Link>
+          <Link
+            href="/memories"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-medium text-white hover:bg-[var(--surface-elevated)]"
+          >
+            <Brain className="h-3.5 w-3.5" />
+            Memory Center
           </Link>
           <Link
             href="/settings"

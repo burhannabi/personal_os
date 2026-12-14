@@ -12,12 +12,16 @@ from app.core.config import Settings
 from app.ingestion.chunker import chunk_document
 from app.ingestion.parsers import DocumentParseError, parse_file
 from app.ingestion.vector_store import (
+    QdrantMemoryStore,
     QdrantVectorStore,
     VectorStoreError,
+    build_memory_vector_store,
     build_vector_store,
     format_chunk_for_embedding,
+    format_memory_for_embedding,
 )
 from app.models.document import Chunk, Document, DocumentVersion
+from app.models.memory import Memory
 from app.models.outbox import OutboxEvent
 from app.repositories.chunk_repository import ChunkRepository
 from app.repositories.outbox_repository import OutboxRepository
@@ -187,6 +191,53 @@ async def _handle_document_index(
     )
 
 
+async def _handle_memory_event(
+    *,
+    session: AsyncSession,
+    settings: Settings,
+    event: OutboxEvent,
+    ollama_client: OllamaClient,
+    memory_store: QdrantMemoryStore,
+) -> None:
+    logger = structlog.get_logger(__name__)
+    target_id = UUID(event.aggregate_id)
+
+    if event.event_type == "memory.purge_all":
+        if settings.qdrant_enabled:
+            await memory_store.delete_all_user_memories(target_id)
+        return
+
+    if event.event_type == "memory.deleted":
+        if settings.qdrant_enabled:
+            await memory_store.delete_memory_vector(target_id)
+        return
+
+    if not settings.qdrant_enabled:
+        return
+
+    stmt = select(Memory).where(Memory.id == target_id)
+    mem = (await session.execute(stmt)).scalar_one_or_none()
+    if mem is None or mem.deleted_at is not None or mem.status != "active":
+        try:
+            await memory_store.delete_memory_vector(target_id)
+        except VectorStoreError as exc:
+            logger.warning(
+                "memory_vector_cleanup_degraded",
+                memory_id=str(target_id),
+                error=str(exc),
+            )
+        return
+
+    if not settings.ollama_enabled:
+        return
+
+    try:
+        vectors = await ollama_client.embed_texts([format_memory_for_embedding(mem)])
+        await memory_store.upsert_memory(mem, vectors[0])
+    except (OllamaError, VectorStoreError) as exc:
+        logger.warning("memory_vector_sync_degraded", memory_id=str(target_id), error=str(exc))
+
+
 async def _handle_event(
     *,
     session: AsyncSession,
@@ -194,8 +245,19 @@ async def _handle_event(
     event: OutboxEvent,
     ollama_client: OllamaClient,
     vector_store: QdrantVectorStore,
+    memory_store: QdrantMemoryStore,
 ) -> None:
     logger = structlog.get_logger(__name__)
+    if event.event_type.startswith("memory."):
+        await _handle_memory_event(
+            session=session,
+            settings=settings,
+            event=event,
+            ollama_client=ollama_client,
+            memory_store=memory_store,
+        )
+        return
+
     chunk_repo = ChunkRepository(session)
     doc_id = UUID(event.aggregate_id)
 
@@ -244,11 +306,13 @@ async def process_outbox_batch(
     batch_size: int = 10,
     ollama_client: OllamaClient | None = None,
     vector_store: QdrantVectorStore | None = None,
+    memory_store: QdrantMemoryStore | None = None,
 ) -> int:
     """Claim and process a batch of due outbox events inside PostgreSQL."""
     logger = structlog.get_logger(__name__)
     effective_ollama = ollama_client or build_ollama_client(settings)
     effective_store = vector_store or build_vector_store(settings)
+    effective_memory_store = memory_store or build_memory_vector_store(settings)
 
     async with session_factory() as session:
         outbox = OutboxRepository(session)
@@ -265,6 +329,7 @@ async def process_outbox_batch(
                         event=event,
                         ollama_client=effective_ollama,
                         vector_store=effective_store,
+                        memory_store=effective_memory_store,
                     )
                 await outbox.mark_processed(event)
             except (DocumentParseError, Exception) as exc:
@@ -301,6 +366,7 @@ async def drain_outbox(
     lock: asyncio.Lock | None = None,
     ollama_client: OllamaClient | None = None,
     vector_store: QdrantVectorStore | None = None,
+    memory_store: QdrantMemoryStore | None = None,
 ) -> int:
     """Drain all due outbox events until the queue is empty."""
 
@@ -313,6 +379,7 @@ async def drain_outbox(
                 batch_size=10,
                 ollama_client=ollama_client,
                 vector_store=vector_store,
+                memory_store=memory_store,
             )
             if claimed == 0:
                 break

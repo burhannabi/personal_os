@@ -84,6 +84,9 @@ def _extract_claim_sentences(answer_text: str) -> list[str]:
                 "retrieved knowledge excerpts",
                 "matching knowledge library",
                 "workspace status",
+                "remembered long-term context",
+                "remembered context",
+                "long-term memory context",
             )
         ):
             continue
@@ -134,6 +137,7 @@ async def verify_answer_grounding(
     answer_text: str,
     citations: Sequence[dict[str, Any]],
     retrieved_chunks: Sequence[RetrievedChunk],
+    retrieved_memories: Sequence[dict[str, Any]] = (),
     prompt_injection_detected: bool = False,
     retrieval_attempts: int = 1,
     llm_verification_enabled: bool = False,
@@ -177,6 +181,13 @@ async def verify_answer_grounding(
     evidence_corpus = "\n".join(
         f"{c.document_title} {c.section or ''} {c.content}" for c in retrieved_chunks
     )
+    if retrieved_memories:
+        mem_text = "\n".join(str(m.get("content", "")) for m in retrieved_memories)
+        evidence_corpus = f"{evidence_corpus}\n{mem_text}".strip()
+        for idx, _mem in enumerate(retrieved_memories, start=1):
+            label = f"Memory #{idx}"
+            if label not in cited_documents:
+                cited_documents.append(label)
     if not evidence_corpus and citations:
         evidence_corpus = "\n".join(
             f"{c.get('title', '')} {c.get('excerpt', '')}" for c in citations
@@ -232,15 +243,16 @@ async def verify_answer_grounding(
             if not llm_supported:
                 unsupported_warnings.extend(llm_warnings or ["LLM faithfulness check flagged gap."])
 
-    if not retrieved_chunks and not citations:
+    if not retrieved_chunks and not citations and not retrieved_memories:
         confidence = 0.4
         verified = False
     else:
         claim_ratio = (supported_claims / total_claims) if total_claims > 0 else 1.0
         penalty = 0.25 * len(invalid_citations) + 0.1 * len(unsupported_warnings)
         confidence = round(max(0.0, min(claim_ratio - penalty, 1.0)), 2)
+        has_evidence = bool(retrieved_chunks or retrieved_memories)
         verified = len(invalid_citations) == 0 and (
-            confidence >= 0.5 or len(retrieved_chunks) > 0 and len(unsupported_warnings) == 0
+            confidence >= 0.5 or (has_evidence and len(unsupported_warnings) == 0)
         )
 
     return VerificationReport(

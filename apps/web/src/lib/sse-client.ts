@@ -1,13 +1,20 @@
 import { ApiError } from "@/lib/api-client";
 import { getApiBaseUrl } from "@/lib/env";
 import { useAuthStore } from "@/stores/auth-store";
-import type { ApiErrorEnvelope, CitationRef, SseStepEvent, VerificationReport } from "@/types/api";
+import type {
+  ApiErrorEnvelope,
+  CitationRef,
+  SseMemoriesEvent,
+  SseStepEvent,
+  VerificationReport,
+} from "@/types/api";
 
 export interface StreamChatCallbacks {
   onStep?: (step: SseStepEvent) => void;
   onToken?: (delta: string) => void;
   onCitations?: (citations: CitationRef[]) => void;
   onVerification?: (verification: VerificationReport) => void;
+  onMemories?: (memories: SseMemoriesEvent) => void;
   onDone?: (payload: {
     run_id: string;
     conversation_id: string;
@@ -120,6 +127,15 @@ function dispatchSseBlock(rawBlock: string, callbacks: StreamChatCallbacks): voi
     if (parsed.verification && typeof parsed.verification === "object") {
       callbacks.onVerification?.(parsed.verification as VerificationReport);
     }
+  } else if (eventType === "memories") {
+    callbacks.onMemories?.({
+      created: typeof parsed.created === "number" ? parsed.created : 0,
+      updated: typeof parsed.updated === "number" ? parsed.updated : 0,
+      superseded: typeof parsed.superseded === "number" ? parsed.superseded : 0,
+      items: Array.isArray(parsed.items)
+        ? (parsed.items as SseMemoriesEvent["items"])
+        : [],
+    });
   } else if (eventType === "done") {
     callbacks.onDone?.(
       parsed as {

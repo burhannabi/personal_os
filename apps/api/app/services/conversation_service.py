@@ -20,10 +20,18 @@ from app.ai.ollama_client import (
 )
 from app.core.config import Settings, get_settings
 from app.core.exceptions import NotFoundError
-from app.ingestion.vector_store import QdrantVectorStore, build_vector_store
+from app.ingestion.indexer import drain_outbox
+from app.ingestion.vector_store import (
+    QdrantMemoryStore,
+    QdrantVectorStore,
+    build_memory_vector_store,
+    build_vector_store,
+)
+from app.memory.extractor import extract_memory_candidates
 from app.models.conversation import Conversation
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.document_repository import DocumentRepository
+from app.repositories.memory_repository import MemoryRepository
 from app.repositories.project_repository import ProjectRepository
 from app.schemas.conversation import (
     ChatRequest,
@@ -38,6 +46,7 @@ from app.schemas.conversation import (
 )
 from app.security.prompt_guard import sanitize_retrieved_text
 from app.services.audit_service import AuditService
+from app.services.memory_service import MemoryService
 from app.services.retrieval_service import RetrievalResult, RetrievalService, RetrievedChunk
 from app.services.run_stream_broker import RunStreamBroker
 
@@ -140,8 +149,17 @@ def _build_structured_fallback_answer(
     total_docs: int,
     matched_citations: list[dict[str, Any]],
     chunk_hits: list[RetrievedChunk],
+    retrieved_memories: list[dict[str, Any]],
     semantic_used: bool,
 ) -> str:
+    mem_block = ""
+    if retrieved_memories:
+        mem_lines = [
+            f"- [{m.get('memory_type', 'semantic')}] {m.get('content', '')}"
+            for m in retrieved_memories
+        ]
+        mem_block = "**Remembered Context**:\n" + "\n".join(mem_lines) + "\n\n"
+
     if chunk_hits:
         evidence_lines = [
             f"- **{c['title']}**{_format_citation_location(c)}: {c.get('excerpt') or ''}"
@@ -153,9 +171,17 @@ def _build_structured_fallback_answer(
         )
         return (
             f'Evidence retrieved for "{question}" ({scope_desc}):\n\n'
+            f"{mem_block}"
             f"**Retrieved Knowledge Excerpts ({retrieval_mode_label})**:\n{evidence_block}\n\n"
             "Start local Ollama (`ollama serve`) and ensure your configured chat model is pulled "
             "to enable synthesized conversational answers grounded in these citations."
+        )
+    if retrieved_memories:
+        return (
+            f'Memory context retrieved for "{question}" ({scope_desc}):\n\n'
+            f"{mem_block}"
+            "Start local Ollama (`ollama serve`) with a chat model pulled "
+            "for streamed LLM synthesis."
         )
     if matched_citations:
         doc_bullets = "\n".join(
@@ -185,17 +211,21 @@ async def execute_chat_run(
     conversation_id: UUID,
     project_id: UUID | None,
     question: str,
+    user_message_id: UUID | None = None,
+    auto_memory_extraction: bool = True,
     session_factory: async_sessionmaker[AsyncSession],
     broker: RunStreamBroker,
     settings: Settings | None = None,
     ollama_client: OllamaClient | None = None,
     vector_store: QdrantVectorStore | None = None,
+    memory_store: QdrantMemoryStore | None = None,
 ) -> None:
-    """Execute Hybrid RAG retrieval + local Ollama streamed synthesis and persist SSE events."""
+    """Execute Hybrid RAG + Memory retrieval, Ollama synthesis, extraction & verification."""
     logger = structlog.get_logger(__name__)
     effective_settings = settings or get_settings()
     effective_ollama = ollama_client or build_ollama_client(effective_settings)
     effective_vectors = vector_store or build_vector_store(effective_settings)
+    effective_memory_store = memory_store or build_memory_vector_store(effective_settings)
     seq = 0
 
     async def next_event(event_type: str, payload: dict[str, Any]) -> None:
@@ -220,9 +250,74 @@ async def execute_chat_run(
             },
         )
 
-        # Look up matching chunks via Hybrid RRF (PostgreSQL FTS + Qdrant) and library fallback
+        # Extract durable memories when auto-capture enabled and fetch active memories + chunks
         retrieval_result: RetrievalResult
         history_turns: list[dict[str, str]] = []
+        retrieved_memories: list[dict[str, Any]] = []
+        captured_memories_payload: dict[str, Any] | None = None
+
+        if auto_memory_extraction:
+            try:
+                candidates = await extract_memory_candidates(
+                    text=question,
+                    has_project=project_id is not None,
+                    use_llm=(
+                        effective_settings.memory_llm_extraction_enabled
+                        and effective_settings.ollama_enabled
+                    ),
+                    ollama_client=effective_ollama,
+                )
+                if candidates:
+                    async with session_factory() as mem_write_session:
+                        mem_service = MemoryService(
+                            mem_write_session,
+                            effective_settings,
+                            ollama_client=effective_ollama,
+                            vector_store=effective_vectors,
+                            memory_store=effective_memory_store,
+                        )
+                        (
+                            saved_mems,
+                            m_created,
+                            m_updated,
+                            m_superseded,
+                        ) = await mem_service.ingest_candidates(
+                            user_id=user_id,
+                            candidates=candidates,
+                            project_id=project_id,
+                            source_type="conversation",
+                            message_id=user_message_id,
+                            evidence_location="AI Workspace conversation",
+                            excerpt=question,
+                        )
+                        if m_created + m_updated + m_superseded > 0:
+                            await mem_write_session.commit()
+                            captured_memories_payload = {
+                                "created": m_created,
+                                "updated": m_updated,
+                                "superseded": m_superseded,
+                                "items": [
+                                    {
+                                        "id": str(m.id),
+                                        "memory_type": m.memory_type,
+                                        "content": m.content,
+                                        "status": m.status,
+                                    }
+                                    for m in saved_mems
+                                ],
+                            }
+                    if captured_memories_payload is not None:
+                        await drain_outbox(
+                            session_factory=session_factory,
+                            settings=effective_settings,
+                            lock=broker.outbox_lock,
+                            ollama_client=effective_ollama,
+                            vector_store=effective_vectors,
+                            memory_store=effective_memory_store,
+                        )
+            except Exception as exc:
+                logger.warning("chat_auto_memory_extraction_skipped", error=str(exc))
+
         async with session_factory() as read_session:
             conv_repo = ConversationRepository(read_session)
             thread = await conv_repo.get_by_id_for_user(
@@ -238,6 +333,24 @@ async def execute_chat_run(
                     if not (m.role == "user" and str(m.run_id) == str(run_id))
                 ]
                 history_turns = [{"role": m.role, "content": m.content} for m in prior[-6:]]
+
+            mem_repo = MemoryRepository(read_session)
+            active_memories = await mem_repo.search_active_for_chat(
+                user_id=user_id,
+                query=question,
+                project_id=project_id,
+                include_confidential=False,
+                limit=6,
+            )
+            retrieved_memories = [
+                {
+                    "id": str(m.id),
+                    "memory_type": m.memory_type,
+                    "content": m.content,
+                    "confidence": m.confidence,
+                }
+                for m in active_memories
+            ]
 
             retrieval = RetrievalService(
                 read_session,
@@ -338,12 +451,18 @@ async def execute_chat_run(
                 if len(matched_citations) >= 5:
                     break
 
+        mem_prefix = f"Loaded {len(retrieved_memories)} memories + " if retrieved_memories else ""
         if chunk_hits and semantic_used:
-            lookup_label = f"Hybrid RAG matched {len(chunk_hits)} chunks (lexical + Qdrant RRF)"
+            lookup_label = (
+                f"{mem_prefix}Hybrid RAG matched {len(chunk_hits)} chunks (lexical + Qdrant RRF)"
+            )
         elif chunk_hits:
             lookup_label = (
-                f"Lexical retrieval matched {len(chunk_hits)} chunks across {total_docs} docs"
+                f"{mem_prefix}Lexical retrieval matched {len(chunk_hits)} chunks "
+                f"across {total_docs} docs"
             )
+        elif retrieved_memories:
+            lookup_label = f"Loaded {len(retrieved_memories)} long-term memories"
         else:
             lookup_label = f"Checked Knowledge Library ({total_docs} candidate docs)"
 
@@ -377,6 +496,7 @@ async def execute_chat_run(
             messages, llm_scan_flagged = scan_and_build_rag_messages(
                 question=question,
                 evidence_items=matched_citations,
+                memory_items=retrieved_memories,
                 history=history_turns,
                 scope_desc=scope_desc,
             )
@@ -408,6 +528,7 @@ async def execute_chat_run(
                 total_docs=total_docs,
                 matched_citations=matched_citations,
                 chunk_hits=chunk_hits,
+                retrieved_memories=retrieved_memories,
                 semantic_used=semantic_used,
             )
             tokens = _TOKEN_RE.findall(answer_text) or [answer_text]
@@ -428,6 +549,7 @@ async def execute_chat_run(
             answer_text=answer_text,
             citations=matched_citations,
             retrieved_chunks=chunk_hits,
+            retrieved_memories=retrieved_memories,
             prompt_injection_detected=prompt_injection_detected,
             retrieval_attempts=retrieval_attempts,
             llm_verification_enabled=effective_settings.verification_llm_enabled,
@@ -447,6 +569,8 @@ async def execute_chat_run(
             },
         )
         await next_event("verification", {"verification": verification_payload})
+        if captured_memories_payload is not None:
+            await next_event("memories", captured_memories_payload)
 
         # Persist assistant turn & finalize ChatRun
         async with session_factory() as write_session:
@@ -522,6 +646,7 @@ class ConversationService:
         settings: Settings | None = None,
         ollama_client: OllamaClient | None = None,
         vector_store: QdrantVectorStore | None = None,
+        memory_store: QdrantMemoryStore | None = None,
     ) -> None:
         self._session = session
         self._repo = ConversationRepository(session)
@@ -530,6 +655,7 @@ class ConversationService:
         self._settings = settings
         self._ollama_client = ollama_client
         self._vector_store = vector_store
+        self._memory_store = memory_store
 
     async def _verify_project(self, *, project_id: UUID | None, user_id: UUID) -> None:
         if project_id is None:
@@ -545,6 +671,7 @@ class ConversationService:
         payload: ChatRequest,
         session_factory: async_sessionmaker[AsyncSession],
         broker: RunStreamBroker,
+        auto_memory_extraction: bool = True,
     ) -> ChatStartResponse:
         """Persist user turn + ChatRun and schedule background SSE response streaming."""
         if payload.conversation_id is not None:
@@ -591,11 +718,14 @@ class ConversationService:
                 conversation_id=conversation.id,
                 project_id=conversation.project_id,
                 question=payload.message,
+                user_message_id=user_message.id,
+                auto_memory_extraction=auto_memory_extraction,
                 session_factory=session_factory,
                 broker=broker,
                 settings=self._settings,
                 ollama_client=self._ollama_client,
                 vector_store=self._vector_store,
+                memory_store=self._memory_store,
             )
         )
 

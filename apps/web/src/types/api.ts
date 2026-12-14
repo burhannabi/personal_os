@@ -13,6 +13,7 @@ export interface User {
   full_name: string | null;
   role: "admin" | "member" | string;
   is_active: boolean;
+  auto_memory_extraction?: boolean;
   created_at: string;
 }
 
@@ -279,4 +280,125 @@ export interface SseStepEvent {
   label: string;
   status: "in_progress" | "completed" | string;
   matched_documents?: number;
+}
+
+export type MemoryType = "episodic" | "semantic" | "procedural" | "project";
+export type MemoryStatus = "pending" | "active" | "superseded" | "archived" | "disabled";
+export type RetentionPolicy = "retain" | "session" | "30_days" | "90_days" | "365_days";
+
+export interface MemoryEvidence {
+  id: string;
+  memory_id: string;
+  source_id: string | null;
+  document_id: string | null;
+  chunk_id: string | null;
+  message_id: string | null;
+  evidence_location: string | null;
+  excerpt: string | null;
+  created_at: string;
+}
+
+export interface MemoryItem {
+  id: string;
+  user_id: string;
+  project_id: string | null;
+  memory_type: MemoryType;
+  subject: string;
+  predicate: string;
+  object: string;
+  content: string;
+  confidence: number;
+  status: MemoryStatus;
+  source_type: string;
+  valid_from: string;
+  valid_until: string | null;
+  superseded_by: string | null;
+  consolidated_from_json: string[] | null;
+  is_confidential: boolean;
+  retention_policy: RetentionPolicy;
+  last_verified_at: string | null;
+  created_at: string;
+  updated_at: string;
+  evidence: MemoryEvidence[];
+}
+
+export interface MemoryListResponse {
+  items: MemoryItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface MemoryCreatePayload {
+  memory_type: MemoryType;
+  subject: string;
+  predicate: string;
+  object: string;
+  content?: string | null;
+  project_id?: string | null;
+  confidence?: number;
+  is_confidential?: boolean;
+  retention_policy?: RetentionPolicy;
+  evidence_location?: string | null;
+  excerpt?: string | null;
+}
+
+export interface MemoryUpdatePayload {
+  memory_type?: MemoryType;
+  subject?: string;
+  predicate?: string;
+  object?: string;
+  content?: string;
+  status?: MemoryStatus;
+  project_id?: string | null;
+  is_confidential?: boolean;
+  retention_policy?: RetentionPolicy;
+  mark_verified?: boolean;
+}
+
+export interface MemoryExtractPayload {
+  text: string;
+  project_id?: string | null;
+  source_type?: string;
+  document_id?: string | null;
+  chunk_id?: string | null;
+  message_id?: string | null;
+  evidence_location?: string | null;
+}
+
+export interface MemoryExtractResponse {
+  created_count: number;
+  updated_count: number;
+  superseded_count: number;
+  items: MemoryItem[];
+}
+
+export interface MemoryMergePayload {
+  memory_ids: string[];
+  merged_content?: string | null;
+  memory_type?: MemoryType | null;
+}
+
+export interface MemorySettingsResponse {
+  auto_memory_extraction: boolean;
+}
+
+export interface MemoryExportResponse {
+  exported_at: string;
+  total: number;
+  memories: MemoryItem[];
+}
+
+export interface SseMemorySummary {
+  id: string;
+  memory_type: MemoryType;
+  content: string;
+  status: MemoryStatus;
+}
+
+export interface SseMemoriesEvent {
+  created: number;
+  updated: number;
+  superseded: number;
+  items: SseMemorySummary[];
 }

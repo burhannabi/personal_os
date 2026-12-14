@@ -227,6 +227,7 @@ def scan_and_build_rag_messages(
     *,
     question: str,
     evidence_items: Sequence[dict[str, Any]],
+    memory_items: Sequence[dict[str, Any]] = (),
     history: Sequence[dict[str, str]] | None = None,
     scope_desc: str = "Knowledge Library",
 ) -> tuple[list[dict[str, str]], bool]:
@@ -249,6 +250,15 @@ def scan_and_build_rag_messages(
                 messages.append({"role": role, "content": content})
 
     injection_detected = False
+    memory_section = ""
+    if memory_items:
+        mem_lines = [
+            f"- [{m.get('memory_type', 'semantic')}] "
+            f"{sanitize_retrieved_text(str(m.get('content', ''))).sanitized_text}"
+            for m in memory_items
+        ]
+        memory_section = "Long-Term Memory Context:\n" + "\n".join(mem_lines) + "\n\n"
+
     if evidence_items:
         formatted_evidence: list[str] = []
         for idx, item in enumerate(evidence_items, start=1):
@@ -278,12 +288,19 @@ def scan_and_build_rag_messages(
         evidence_block = "\n\n".join(formatted_evidence)
         user_content = (
             f"Question: {question}\n\n"
+            f"{memory_section}"
             "Retrieved Evidence:\n"
             '<retrieved_evidence untrusted="true">\n'
             f"{evidence_block}\n"
             "</retrieved_evidence>\n\n"
             "Provide a clear, accurate, concise answer grounded strictly in the retrieved "
             "evidence above."
+        )
+    elif memory_section:
+        user_content = (
+            f"Question: {question}\n\n"
+            f"{memory_section}"
+            "Answer accurately using the remembered long-term context above."
         )
     else:
         user_content = (
@@ -301,6 +318,7 @@ def build_rag_chat_messages(
     *,
     question: str,
     evidence_items: Sequence[dict[str, Any]],
+    memory_items: Sequence[dict[str, Any]] = (),
     history: Sequence[dict[str, str]] | None = None,
     scope_desc: str = "Knowledge Library",
 ) -> list[dict[str, str]]:
@@ -308,6 +326,7 @@ def build_rag_chat_messages(
     messages, _ = scan_and_build_rag_messages(
         question=question,
         evidence_items=evidence_items,
+        memory_items=memory_items,
         history=history,
         scope_desc=scope_desc,
     )

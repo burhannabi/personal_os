@@ -14,6 +14,17 @@ import type {
   DocumentListResponse,
   HealthReadyResponse,
   LoginPayload,
+  MemoryCreatePayload,
+  MemoryExportResponse,
+  MemoryExtractPayload,
+  MemoryExtractResponse,
+  MemoryItem,
+  MemoryListResponse,
+  MemoryMergePayload,
+  MemorySettingsResponse,
+  MemoryStatus,
+  MemoryType,
+  MemoryUpdatePayload,
   Project,
   ProjectListResponse,
   RegisterPayload,
@@ -330,5 +341,69 @@ export const conversationsApi = {
   remove: (conversationId: string) =>
     apiFetch<void>(`/api/v1/conversations/${conversationId}`, {
       method: "DELETE",
+    }),
+};
+
+export const memoriesApi = {
+  list: (
+    params: {
+      memoryType?: MemoryType;
+      status?: MemoryStatus;
+      projectId?: string;
+      includeConfidential?: boolean;
+      q?: string;
+      validAt?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) => {
+    const query = new URLSearchParams();
+    if (params.memoryType) query.set("memory_type", params.memoryType);
+    if (params.status) query.set("status", params.status);
+    if (params.projectId) query.set("project_id", params.projectId);
+    if (params.includeConfidential !== undefined) {
+      query.set("include_confidential", String(params.includeConfidential));
+    }
+    if (params.q) query.set("q", params.q);
+    if (params.validAt) query.set("valid_at", params.validAt);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    return apiFetch<MemoryListResponse>(`/api/v1/memories${qs ? `?${qs}` : ""}`);
+  },
+  create: (payload: MemoryCreatePayload) =>
+    apiFetch<MemoryItem>("/api/v1/memories", {
+      method: "POST",
+      body: payload,
+    }),
+  extract: (payload: MemoryExtractPayload) =>
+    apiFetch<MemoryExtractResponse>("/api/v1/memories/extract", {
+      method: "POST",
+      body: payload,
+    }),
+  update: (memoryId: string, payload: MemoryUpdatePayload) =>
+    apiFetch<MemoryItem>(`/api/v1/memories/${memoryId}`, {
+      method: "PATCH",
+      body: payload,
+    }),
+  merge: (payload: MemoryMergePayload) =>
+    apiFetch<MemoryItem>("/api/v1/memories/merge", {
+      method: "POST",
+      body: payload,
+    }),
+  exportJson: () => apiFetch<MemoryExportResponse>("/api/v1/memories/export"),
+  remove: (memoryId: string) =>
+    apiFetch<void>(`/api/v1/memories/${memoryId}`, {
+      method: "DELETE",
+    }),
+  purgeAll: () =>
+    apiFetch<void>("/api/v1/memories", {
+      method: "DELETE",
+    }),
+  getSettings: () => apiFetch<MemorySettingsResponse>("/api/v1/memories/settings"),
+  updateSettings: (autoMemoryExtraction: boolean) =>
+    apiFetch<MemorySettingsResponse>("/api/v1/memories/settings", {
+      method: "PATCH",
+      body: { auto_memory_extraction: autoMemoryExtraction },
     }),
 };

@@ -44,6 +44,7 @@ class UserResponse(BaseModel):
     full_name: str | None
     role: str
     is_active: bool
+    auto_memory_extraction: bool = True
     created_at: datetime
 
 

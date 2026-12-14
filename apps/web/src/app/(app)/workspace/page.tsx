@@ -1,6 +1,8 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Brain, X } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +15,7 @@ import { streamChatRun } from "@/lib/sse-client";
 import type {
   CitationRef,
   MessageItem,
+  SseMemoriesEvent,
   SseStepEvent,
   VerificationReport,
 } from "@/types/api";
@@ -31,6 +34,7 @@ export default function WorkspacePage() {
   const [streamingVerification, setStreamingVerification] = useState<VerificationReport | null>(
     null,
   );
+  const [capturedMemoryNotice, setCapturedMemoryNotice] = useState<SseMemoriesEvent | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
 
   const projectsQuery = useQuery({
@@ -72,6 +76,7 @@ export default function WorkspacePage() {
   function handleNewChat() {
     abortRef.current?.abort();
     resetStreamingState();
+    setCapturedMemoryNotice(null);
     setStreamError(null);
     setSelectedConversationId(null);
   }
@@ -79,11 +84,13 @@ export default function WorkspacePage() {
   function handleSelectConversation(convId: string) {
     abortRef.current?.abort();
     resetStreamingState();
+    setCapturedMemoryNotice(null);
     setStreamError(null);
     setSelectedConversationId(convId);
   }
 
   async function handleSendPrompt(promptText: string) {
+    setCapturedMemoryNotice(null);
     setStreamError(null);
     setActiveSteps([]);
     setStreamingContent("");
@@ -122,6 +129,16 @@ export default function WorkspacePage() {
           onVerification: (verification) => {
             setStreamingVerification(verification);
           },
+          onMemories: (memoriesPayload) => {
+            if (
+              memoriesPayload.created +
+                memoriesPayload.updated +
+                memoriesPayload.superseded >
+              0
+            ) {
+              setCapturedMemoryNotice(memoriesPayload);
+            }
+          },
           onErrorEvent: (msg) => {
             setStreamError(msg);
           },
@@ -137,6 +154,7 @@ export default function WorkspacePage() {
         queryClient.invalidateQueries({
           queryKey: ["conversations", "detail", startRes.conversation_id],
         }),
+        queryClient.invalidateQueries({ queryKey: ["memories"] }),
         queryClient.invalidateQueries({ queryKey: ["audit"] }),
       ]);
       resetStreamingState();
@@ -221,6 +239,45 @@ export default function WorkspacePage() {
             </CardHeader>
             <CardContent className="flex flex-1 flex-col gap-4">
               {streamError ? <Alert variant="error">{streamError}</Alert> : null}
+
+              {capturedMemoryNotice ? (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs text-blue-100">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Brain className="h-3.5 w-3.5 shrink-0 text-blue-300" />
+                    <span>
+                      Long-term memory updated:{" "}
+                      {[
+                        capturedMemoryNotice.created > 0
+                          ? `${capturedMemoryNotice.created} saved`
+                          : null,
+                        capturedMemoryNotice.updated > 0
+                          ? `${capturedMemoryNotice.updated} reinforced`
+                          : null,
+                        capturedMemoryNotice.superseded > 0
+                          ? `${capturedMemoryNotice.superseded} superseded`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(", ")}
+                      .
+                    </span>
+                    <Link
+                      href="/memories"
+                      className="font-medium text-blue-300 underline hover:text-blue-200"
+                    >
+                      Inspect in Memory Center
+                    </Link>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Dismiss memory capture notice"
+                    onClick={() => setCapturedMemoryNotice(null)}
+                    className="rounded p-0.5 text-blue-200/80 hover:bg-blue-500/20 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : null}
 
               <ChatMessageList
                 messages={messages}
