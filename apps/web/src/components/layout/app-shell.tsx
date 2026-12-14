@@ -7,6 +7,7 @@ import {
   Clock,
   FolderOpen,
   LayoutDashboard,
+  ListTodo,
   LogOut,
   MessageSquare,
   Network,
@@ -26,6 +27,7 @@ const NAV_ITEMS = [
   { href: "/workspace", label: "AI Workspace", icon: MessageSquare, active: true },
   { href: "/library", label: "Knowledge Library", icon: FolderOpen, active: true },
   { href: "/memories", label: "Memory Center", icon: Brain, active: true },
+  { href: "/actions", label: "Action Center", icon: ListTodo, active: true },
   { href: "/settings", label: "Settings & Security", icon: ShieldCheck, active: true },
 ] as const;
 
@@ -165,13 +167,16 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Link href="/memories" className="text-xs text-[var(--muted)] hover:text-white">
               Memories
             </Link>
+            <Link href="/actions" className="text-xs text-[var(--muted)] hover:text-white">
+              Actions
+            </Link>
             <Link href="/settings" className="text-xs text-[var(--muted)] hover:text-white">
               Security
             </Link>
           </div>
 
           <div className="hidden items-center gap-2 text-xs text-[var(--muted)] md:flex">
-            <span>Phase 3 · Hybrid RAG, Long-Term Memory & AI Workspace</span>
+            <span>Phase 4 · Multi-Agent Orchestrator, Long-Term Memory & Action Center</span>
           </div>
 
           <div className="flex items-center gap-3">

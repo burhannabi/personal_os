@@ -4,6 +4,7 @@ import { useAuthStore } from "@/stores/auth-store";
 import type {
   ApiErrorEnvelope,
   CitationRef,
+  ProposedActionItem,
   SseMemoriesEvent,
   SseStepEvent,
   VerificationReport,
@@ -15,6 +16,7 @@ export interface StreamChatCallbacks {
   onCitations?: (citations: CitationRef[]) => void;
   onVerification?: (verification: VerificationReport) => void;
   onMemories?: (memories: SseMemoriesEvent) => void;
+  onInterrupt?: (action: ProposedActionItem) => void;
   onDone?: (payload: {
     run_id: string;
     conversation_id: string;
@@ -136,6 +138,10 @@ function dispatchSseBlock(rawBlock: string, callbacks: StreamChatCallbacks): voi
         ? (parsed.items as SseMemoriesEvent["items"])
         : [],
     });
+  } else if (eventType === "interrupt") {
+    if (parsed.action && typeof parsed.action === "object") {
+      callbacks.onInterrupt?.(parsed.action as ProposedActionItem);
+    }
   } else if (eventType === "done") {
     callbacks.onDone?.(
       parsed as {

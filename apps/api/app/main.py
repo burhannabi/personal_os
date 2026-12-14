@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.ai.ollama_client import build_ollama_client
+from app.api.v1.actions import router as actions_router
 from app.api.v1.audit import router as audit_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.chat import router as chat_router
@@ -16,6 +17,7 @@ from app.api.v1.health import router as health_router
 from app.api.v1.memories import router as memories_router
 from app.api.v1.projects import router as projects_router
 from app.api.v1.search import router as search_router
+from app.api.v1.tasks import router as tasks_router
 from app.core.config import Settings, get_settings
 from app.core.database import build_engine, build_session_factory
 from app.core.exceptions import register_exception_handlers
@@ -81,6 +83,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     app.include_router(conversations_router, prefix="/api/v1")
     app.include_router(search_router, prefix="/api/v1")
     app.include_router(memories_router, prefix="/api/v1")
+    app.include_router(actions_router, prefix="/api/v1")
+    app.include_router(tasks_router, prefix="/api/v1")
 
     return app
 

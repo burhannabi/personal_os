@@ -280,6 +280,8 @@ export interface SseStepEvent {
   label: string;
   status: "in_progress" | "completed" | string;
   matched_documents?: number;
+  intent?: string;
+  execution_plan?: string[];
 }
 
 export type MemoryType = "episodic" | "semantic" | "procedural" | "project";
@@ -401,4 +403,96 @@ export interface SseMemoriesEvent {
   updated: number;
   superseded: number;
   items: SseMemorySummary[];
+}
+
+export type ActionType =
+  | "create_task"
+  | "create_memory"
+  | "draft_github_issue"
+  | "draft_email"
+  | "project_note";
+export type ActionStatus = "pending" | "approved" | "rejected" | "executed";
+export type PermissionTier = "prepare" | "write";
+export type TaskStatus = "todo" | "in_progress" | "done";
+export type TaskPriority = "low" | "medium" | "high";
+
+export interface ProposedActionItem {
+  id: string;
+  user_id?: string;
+  project_id: string | null;
+  conversation_id?: string | null;
+  run_id: string | null;
+  title: string;
+  action_type: ActionType;
+  permission_tier: PermissionTier;
+  status: ActionStatus;
+  target_tool: string;
+  payload_json: Record<string, unknown>;
+  rationale: string;
+  decision_note?: string | null;
+  execution_result_json?: Record<string, unknown> | null;
+  decided_at?: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface ActionListResponse {
+  items: ProposedActionItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface ActionCreatePayload {
+  title: string;
+  action_type: ActionType;
+  permission_tier?: PermissionTier;
+  target_tool?: string;
+  project_id?: string | null;
+  payload?: Record<string, unknown>;
+  rationale?: string;
+}
+
+export interface TaskItem {
+  id: string;
+  user_id: string;
+  project_id: string | null;
+  source_action_id: string | null;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  due_date: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TaskListResponse {
+  items: TaskItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface TaskCreatePayload {
+  title: string;
+  description?: string;
+  project_id?: string | null;
+  priority?: TaskPriority;
+  due_date?: string | null;
+}
+
+export interface TaskUpdatePayload {
+  title?: string;
+  description?: string;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  project_id?: string | null;
+  due_date?: string | null;
+}
+
+export interface ActionDecisionResponse {
+  action: ProposedActionItem;
+  created_task: TaskItem | null;
+  resumed_run_status: string | null;
 }

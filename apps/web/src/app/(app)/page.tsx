@@ -6,6 +6,7 @@ import {
   Cpu,
   Database,
   FolderOpen,
+  ListTodo,
   Lock,
   MessageSquare,
   ShieldCheck,
@@ -78,6 +79,13 @@ export default function DashboardPage() {
           >
             <Brain className="h-3.5 w-3.5" />
             Memory Center
+          </Link>
+          <Link
+            href="/actions"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-medium text-white hover:bg-[var(--surface-elevated)]"
+          >
+            <ListTodo className="h-3.5 w-3.5" />
+            Action Center
           </Link>
           <Link
             href="/settings"

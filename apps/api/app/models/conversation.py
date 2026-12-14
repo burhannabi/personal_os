@@ -90,6 +90,8 @@ class ChatRun(UUIDPrimaryKeyMixin, Base):
         nullable=True,
     )
     status: Mapped[str] = mapped_column(String(32), default="running", index=True, nullable=False)
+    intent: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    execution_plan_json: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

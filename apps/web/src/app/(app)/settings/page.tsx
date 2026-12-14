@@ -33,6 +33,13 @@ const ACTION_FILTERS = [
   { value: "memory.export", label: "memory.export" },
   { value: "memory.delete", label: "memory.delete" },
   { value: "memory.purge_all", label: "memory.purge_all" },
+  { value: "action.proposed", label: "action.proposed" },
+  { value: "action.approved", label: "action.approved" },
+  { value: "action.rejected", label: "action.rejected" },
+  { value: "action.executed", label: "action.executed" },
+  { value: "task.create", label: "task.create" },
+  { value: "task.update", label: "task.update" },
+  { value: "task.delete", label: "task.delete" },
 ] as const;
 
 const PAGE_SIZE = 10;

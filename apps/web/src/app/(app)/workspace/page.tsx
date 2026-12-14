@@ -1,20 +1,29 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Brain, X } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Brain, CheckCircle2, ShieldAlert, Workflow, X, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChatComposer } from "@/components/workspace/chat-composer";
 import { ChatMessageList } from "@/components/workspace/chat-message-list";
 import { ConversationSidebar } from "@/components/workspace/conversation-sidebar";
-import { ApiError, chatApi, conversationsApi, healthApi, projectsApi } from "@/lib/api-client";
+import {
+  actionsApi,
+  ApiError,
+  chatApi,
+  conversationsApi,
+  healthApi,
+  projectsApi,
+} from "@/lib/api-client";
 import { streamChatRun } from "@/lib/sse-client";
 import type {
   CitationRef,
   MessageItem,
+  ProposedActionItem,
   SseMemoriesEvent,
   SseStepEvent,
   VerificationReport,
@@ -35,7 +44,45 @@ export default function WorkspacePage() {
     null,
   );
   const [capturedMemoryNotice, setCapturedMemoryNotice] = useState<SseMemoriesEvent | null>(null);
+  const [lastTraceSteps, setLastTraceSteps] = useState<SseStepEvent[]>([]);
+  const [pendingAction, setPendingAction] = useState<ProposedActionItem | null>(null);
+  const [actionDecisionNotice, setActionDecisionNotice] = useState<string | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
+
+  const approveActionMutation = useMutation({
+    mutationFn: (actionId: string) => actionsApi.approve(actionId, "Approved from AI Workspace"),
+    onSuccess: async (res) => {
+      setPendingAction(null);
+      setActionDecisionNotice(
+        res.created_task
+          ? `Approved & created task "${res.created_task.title}" (${res.created_task.priority}).`
+          : `Approved & executed "${res.action.title}".`,
+      );
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["actions"] }),
+        queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+        queryClient.invalidateQueries({ queryKey: ["audit"] }),
+      ]);
+    },
+    onError: (err) => {
+      setStreamError(err instanceof ApiError ? err.message : "Failed to approve action.");
+    },
+  });
+
+  const rejectActionMutation = useMutation({
+    mutationFn: (actionId: string) => actionsApi.reject(actionId, "Rejected from AI Workspace"),
+    onSuccess: async (res) => {
+      setPendingAction(null);
+      setActionDecisionNotice(`Rejected action "${res.action.title}".`);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["actions"] }),
+        queryClient.invalidateQueries({ queryKey: ["audit"] }),
+      ]);
+    },
+    onError: (err) => {
+      setStreamError(err instanceof ApiError ? err.message : "Failed to reject action.");
+    },
+  });
 
   const projectsQuery = useQuery({
     queryKey: ["projects", "list"],
@@ -77,6 +124,9 @@ export default function WorkspacePage() {
     abortRef.current?.abort();
     resetStreamingState();
     setCapturedMemoryNotice(null);
+    setLastTraceSteps([]);
+    setPendingAction(null);
+    setActionDecisionNotice(null);
     setStreamError(null);
     setSelectedConversationId(null);
   }
@@ -85,12 +135,18 @@ export default function WorkspacePage() {
     abortRef.current?.abort();
     resetStreamingState();
     setCapturedMemoryNotice(null);
+    setLastTraceSteps([]);
+    setPendingAction(null);
+    setActionDecisionNotice(null);
     setStreamError(null);
     setSelectedConversationId(convId);
   }
 
   async function handleSendPrompt(promptText: string) {
     setCapturedMemoryNotice(null);
+    setLastTraceSteps([]);
+    setPendingAction(null);
+    setActionDecisionNotice(null);
     setStreamError(null);
     setActiveSteps([]);
     setStreamingContent("");
@@ -117,7 +173,9 @@ export default function WorkspacePage() {
           onStep: (stepEvent) => {
             setActiveSteps((prev) => {
               const filtered = prev.filter((item) => item.step !== stepEvent.step);
-              return [...filtered, stepEvent];
+              const next = [...filtered, stepEvent];
+              setLastTraceSteps(next);
+              return next;
             });
           },
           onToken: (delta) => {
@@ -139,6 +197,9 @@ export default function WorkspacePage() {
               setCapturedMemoryNotice(memoriesPayload);
             }
           },
+          onInterrupt: (action) => {
+            setPendingAction(action);
+          },
           onErrorEvent: (msg) => {
             setStreamError(msg);
           },
@@ -155,6 +216,7 @@ export default function WorkspacePage() {
           queryKey: ["conversations", "detail", startRes.conversation_id],
         }),
         queryClient.invalidateQueries({ queryKey: ["memories"] }),
+        queryClient.invalidateQueries({ queryKey: ["actions"] }),
         queryClient.invalidateQueries({ queryKey: ["audit"] }),
       ]);
       resetStreamingState();
@@ -239,6 +301,85 @@ export default function WorkspacePage() {
             </CardHeader>
             <CardContent className="flex flex-1 flex-col gap-4">
               {streamError ? <Alert variant="error">{streamError}</Alert> : null}
+
+              {actionDecisionNotice ? (
+                <Alert variant="info">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>{actionDecisionNotice}</span>
+                    <Link href="/actions" className="font-medium underline">
+                      Open Action Center
+                    </Link>
+                  </div>
+                </Alert>
+              ) : null}
+
+              {!isStreaming && lastTraceSteps.length > 0 ? (
+                <div
+                  data-testid="agent-orchestration-trace"
+                  className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] px-3 py-2 text-[11px] text-[var(--muted)]"
+                >
+                  <Workflow className="mr-1 h-3.5 w-3.5 text-emerald-400" />
+                  <span className="font-medium text-white">Orchestration Trace:</span>
+                  {lastTraceSteps.map((step) => (
+                    <Badge key={step.step} variant="default" className="text-[11px]">
+                      {step.label}
+                    </Badge>
+                  ))}
+                </div>
+              ) : null}
+
+              {pendingAction ? (
+                <div
+                  data-testid="hitl-interrupt-card"
+                  className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <ShieldAlert className="h-4 w-4 text-amber-300" />
+                        <span className="text-sm font-semibold text-white">
+                          Approval Required: {pendingAction.title}
+                        </span>
+                        <Badge variant="warning">{pendingAction.action_type}</Badge>
+                        <Badge variant="default">tier: {pendingAction.permission_tier}</Badge>
+                        <Badge variant="default">tool: {pendingAction.target_tool}</Badge>
+                      </div>
+                      {pendingAction.rationale ? (
+                        <p className="text-[var(--foreground)]">{pendingAction.rationale}</p>
+                      ) : null}
+                      <Link
+                        href="/actions"
+                        className="inline-block text-blue-300 underline hover:text-blue-200"
+                      >
+                        Review in Action Center
+                      </Link>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        isLoading={approveActionMutation.isPending}
+                        disabled={rejectActionMutation.isPending}
+                        onClick={() => approveActionMutation.mutate(pendingAction.id)}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Approve & Execute
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        isLoading={rejectActionMutation.isPending}
+                        disabled={approveActionMutation.isPending}
+                        onClick={() => rejectActionMutation.mutate(pendingAction.id)}
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        Reject
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
 
               {capturedMemoryNotice ? (
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs text-blue-100">

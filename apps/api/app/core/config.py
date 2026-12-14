@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_embed_model: str = "nomic-embed-text"
     ollama_chat_model: str = "llama3.2"
+    ollama_classification_model: str | None = None
+    ollama_reasoning_model: str | None = None
+    ollama_verification_model: str | None = None
     ollama_timeout_seconds: float = 30.0
 
     retrieval_rrf_k: int = 60
@@ -60,6 +63,7 @@ class Settings(BaseSettings):
     retrieval_rerank_mode: Literal["heuristic", "ollama", "off"] = "heuristic"
     retrieval_max_retries: int = 1
     verification_llm_enabled: bool = False
+    orchestrator_llm_routing_enabled: bool = False
     memory_auto_approve_threshold: float = 0.85
     memory_llm_extraction_enabled: bool = False
 

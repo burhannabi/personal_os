@@ -1,6 +1,11 @@
 import { getApiBaseUrl } from "@/lib/env";
 import { useAuthStore } from "@/stores/auth-store";
 import type {
+  ActionCreatePayload,
+  ActionDecisionResponse,
+  ActionListResponse,
+  ActionStatus,
+  ActionType,
   AiHealthResponse,
   ApiErrorEnvelope,
   AuditLogListResponse,
@@ -27,9 +32,15 @@ import type {
   MemoryUpdatePayload,
   Project,
   ProjectListResponse,
+  ProposedActionItem,
   RegisterPayload,
   RetrievalMode,
   SearchResponse,
+  TaskCreatePayload,
+  TaskItem,
+  TaskListResponse,
+  TaskStatus,
+  TaskUpdatePayload,
   TokenResponse,
   UpdateDocumentPayload,
   UpdateProjectPayload,
@@ -405,5 +416,68 @@ export const memoriesApi = {
     apiFetch<MemorySettingsResponse>("/api/v1/memories/settings", {
       method: "PATCH",
       body: { auto_memory_extraction: autoMemoryExtraction },
+    }),
+};
+
+export const actionsApi = {
+  list: (
+    params: {
+      status?: ActionStatus;
+      actionType?: ActionType;
+      projectId?: string;
+      runId?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) => {
+    const query = new URLSearchParams();
+    if (params.status) query.set("status", params.status);
+    if (params.actionType) query.set("action_type", params.actionType);
+    if (params.projectId) query.set("project_id", params.projectId);
+    if (params.runId) query.set("run_id", params.runId);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    return apiFetch<ActionListResponse>(`/api/v1/actions${qs ? `?${qs}` : ""}`);
+  },
+  create: (payload: ActionCreatePayload) =>
+    apiFetch<ProposedActionItem>("/api/v1/actions", {
+      method: "POST",
+      body: payload,
+    }),
+  approve: (actionId: string, note?: string) =>
+    apiFetch<ActionDecisionResponse>(`/api/v1/actions/${actionId}/approve`, {
+      method: "POST",
+      body: { note: note || null },
+    }),
+  reject: (actionId: string, note?: string) =>
+    apiFetch<ActionDecisionResponse>(`/api/v1/actions/${actionId}/reject`, {
+      method: "POST",
+      body: { note: note || null },
+    }),
+};
+
+export const tasksApi = {
+  list: (params: { status?: TaskStatus; projectId?: string; limit?: number } = {}) => {
+    const query = new URLSearchParams();
+    if (params.status) query.set("status", params.status);
+    if (params.projectId) query.set("project_id", params.projectId);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    const qs = query.toString();
+    return apiFetch<TaskListResponse>(`/api/v1/tasks${qs ? `?${qs}` : ""}`);
+  },
+  create: (payload: TaskCreatePayload) =>
+    apiFetch<TaskItem>("/api/v1/tasks", {
+      method: "POST",
+      body: payload,
+    }),
+  update: (taskId: string, payload: TaskUpdatePayload) =>
+    apiFetch<TaskItem>(`/api/v1/tasks/${taskId}`, {
+      method: "PATCH",
+      body: payload,
+    }),
+  remove: (taskId: string) =>
+    apiFetch<void>(`/api/v1/tasks/${taskId}`, {
+      method: "DELETE",
     }),
 };

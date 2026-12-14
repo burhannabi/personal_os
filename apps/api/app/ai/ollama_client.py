@@ -68,6 +68,19 @@ class OllamaClient:
         self._timeout_seconds = timeout_seconds
         self._transport = transport
 
+    def with_chat_model(self, chat_model: str) -> "OllamaClient":
+        """Return a shallow clone targeting a different chat model while preserving transport."""
+        if chat_model == self._chat_model:
+            return self
+        return OllamaClient(
+            base_url=self._base_url,
+            embed_model=self._embed_model,
+            chat_model=chat_model,
+            enabled=self._enabled,
+            timeout_seconds=self._timeout_seconds,
+            transport=self._transport,
+        )
+
     def _build_client(self, *, timeout: float | None = None) -> httpx.AsyncClient:
         effective_timeout = timeout if timeout is not None else self._timeout_seconds
         return httpx.AsyncClient(
