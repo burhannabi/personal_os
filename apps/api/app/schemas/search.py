@@ -49,6 +49,7 @@ class SearchHitResponse(BaseModel):
     score: float
     lexical_score: float | None = None
     semantic_score: float | None = None
+    rerank_score: float | None = None
     match_sources: list[str] = Field(default_factory=lambda: ["lexical"])
     is_confidential: bool
     current_version: int
@@ -60,6 +61,7 @@ class SearchResponse(BaseModel):
     query: str
     mode: str = "hybrid"
     mode_used: str = "lexical"
+    rerank_mode_used: str = "off"
     lexical_available: bool = True
     semantic_available: bool = False
     degraded_reason: str | None = None

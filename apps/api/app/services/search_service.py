@@ -1,5 +1,6 @@
 """Hybrid search service across PostgreSQL FTS lexical search and Qdrant vectors."""
 
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,9 +39,12 @@ class SearchService:
         project_id: UUID | None = None,
         source_type: str | None = None,
         include_confidential: bool = True,
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
+        rerank: bool = True,
         limit: int = 10,
     ) -> SearchResponse:
-        """Search indexed chunks matching query and metadata filters."""
+        """Search indexed chunks matching query, metadata, and temporal date filters."""
         result = await self._retrieval.retrieve(
             user_id=user_id,
             query=query,
@@ -48,7 +52,10 @@ class SearchService:
             project_id=project_id,
             source_type=source_type,
             include_confidential=include_confidential,
+            date_from=date_from,
+            date_to=date_to,
             relaxed_lexical=False,
+            rerank=rerank,
             limit=limit,
         )
         items = [
@@ -65,6 +72,7 @@ class SearchService:
                 score=hit.score,
                 lexical_score=hit.lexical_score,
                 semantic_score=hit.semantic_score,
+                rerank_score=hit.rerank_score,
                 match_sources=hit.match_sources,
                 is_confidential=hit.is_confidential,
                 current_version=hit.current_version,
@@ -75,6 +83,7 @@ class SearchService:
             query=result.query,
             mode=result.mode_requested,
             mode_used=result.mode_used,
+            rerank_mode_used=result.rerank_mode_used,
             lexical_available=result.lexical_available,
             semantic_available=result.semantic_available,
             degraded_reason=result.degraded_reason,

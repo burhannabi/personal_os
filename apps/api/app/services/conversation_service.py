@@ -11,11 +11,12 @@ from uuid import UUID, uuid4
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.agents.verifier import build_retry_query, verify_answer_grounding
 from app.ai.ollama_client import (
     OllamaClient,
     OllamaError,
     build_ollama_client,
-    build_rag_chat_messages,
+    scan_and_build_rag_messages,
 )
 from app.core.config import Settings, get_settings
 from app.core.exceptions import NotFoundError
@@ -33,7 +34,9 @@ from app.schemas.conversation import (
     ConversationResponse,
     ConversationUpdateRequest,
     MessageResponse,
+    VerificationReport,
 )
+from app.security.prompt_guard import sanitize_retrieved_text
 from app.services.audit_service import AuditService
 from app.services.retrieval_service import RetrievalResult, RetrievalService, RetrievedChunk
 from app.services.run_stream_broker import RunStreamBroker
@@ -61,6 +64,11 @@ def _to_message_response(msg: Any) -> MessageResponse:
         if msg.citations_json
         else None
     )
+    verification = (
+        VerificationReport.model_validate(msg.verification_json)
+        if getattr(msg, "verification_json", None)
+        else None
+    )
     return MessageResponse(
         id=msg.id,
         conversation_id=msg.conversation_id,
@@ -68,6 +76,7 @@ def _to_message_response(msg: Any) -> MessageResponse:
         content=msg.content,
         run_id=msg.run_id,
         citations_json=citations,
+        verification_json=verification,
         created_at=msg.created_at,
     )
 
@@ -252,10 +261,54 @@ async def execute_chat_run(
                 offset=0,
             )
 
-        chunk_hits = retrieval_result.items
+        chunk_hits = list(retrieval_result.items)
+        retrieval_attempts = 1
+        semantic_used = retrieval_result.semantic_available
+
+        # Bounded additional retrieval retry if initial pass returned sparse coverage
+        if len(chunk_hits) < 2 and effective_settings.retrieval_max_retries > 0:
+            retry_query = build_retry_query(question)
+            if retry_query is not None:
+                async with session_factory() as retry_session:
+                    retry_retrieval = RetrievalService(
+                        retry_session,
+                        effective_settings,
+                        ollama_client=effective_ollama,
+                        vector_store=effective_vectors,
+                    )
+                    retry_result = await retry_retrieval.retrieve(
+                        user_id=user_id,
+                        query=retry_query,
+                        mode="hybrid",
+                        project_id=project_id,
+                        relaxed_lexical=True,
+                        limit=5,
+                    )
+                seen_ids = {c.chunk_id for c in chunk_hits}
+                added = [c for c in retry_result.items if c.chunk_id not in seen_ids]
+                if added:
+                    retrieval_attempts = 2
+                    chunk_hits = (chunk_hits + added)[:5]
+                    semantic_used = semantic_used or retry_result.semantic_available
+                    await next_event(
+                        "step",
+                        {
+                            "step": "additional_retrieval",
+                            "label": (
+                                f"Expanded retrieval pass added {len(added)} supporting chunks"
+                            ),
+                            "status": "completed",
+                            "matched_documents": len(chunk_hits),
+                        },
+                    )
+
+        prompt_injection_detected = False
         matched_citations: list[dict[str, Any]] = []
         if chunk_hits:
             for hit in chunk_hits:
+                scan = sanitize_retrieved_text(hit.snippet)
+                if scan.injection_detected:
+                    prompt_injection_detected = True
                 matched_citations.append(
                     {
                         "document_id": str(hit.document_id),
@@ -285,7 +338,7 @@ async def execute_chat_run(
                 if len(matched_citations) >= 5:
                     break
 
-        if chunk_hits and retrieval_result.semantic_available:
+        if chunk_hits and semantic_used:
             lookup_label = f"Hybrid RAG matched {len(chunk_hits)} chunks (lexical + Qdrant RRF)"
         elif chunk_hits:
             lookup_label = (
@@ -321,12 +374,13 @@ async def execute_chat_run(
         answer_text = ""
         used_ollama = False
         if effective_settings.ollama_enabled:
-            messages = build_rag_chat_messages(
+            messages, llm_scan_flagged = scan_and_build_rag_messages(
                 question=question,
                 evidence_items=matched_citations,
                 history=history_turns,
                 scope_desc=scope_desc,
             )
+            prompt_injection_detected = prompt_injection_detected or llm_scan_flagged
             streamed_parts: list[str] = []
             try:
                 buffer = ""
@@ -354,7 +408,7 @@ async def execute_chat_run(
                 total_docs=total_docs,
                 matched_citations=matched_citations,
                 chunk_hits=chunk_hits,
-                semantic_used=retrieval_result.semantic_available,
+                semantic_used=semantic_used,
             )
             tokens = _TOKEN_RE.findall(answer_text) or [answer_text]
             buffer = ""
@@ -367,6 +421,32 @@ async def execute_chat_run(
 
         if matched_citations:
             await next_event("citations", {"citations": matched_citations})
+
+        # Agent 8 Verification Gate (deterministic citation & claim grounding check)
+        verification_report = await verify_answer_grounding(
+            question=question,
+            answer_text=answer_text,
+            citations=matched_citations,
+            retrieved_chunks=chunk_hits,
+            prompt_injection_detected=prompt_injection_detected,
+            retrieval_attempts=retrieval_attempts,
+            llm_verification_enabled=effective_settings.verification_llm_enabled,
+            ollama_client=effective_ollama if used_ollama else None,
+        )
+        verification_payload = verification_report.model_dump()
+        await next_event(
+            "step",
+            {
+                "step": "verify_sources",
+                "label": (
+                    f"Verified citations ({len(verification_report.cited_documents)} sources)"
+                    if verification_report.verified
+                    else "Completed source check (limited evidence)"
+                ),
+                "status": "completed",
+            },
+        )
+        await next_event("verification", {"verification": verification_payload})
 
         # Persist assistant turn & finalize ChatRun
         async with session_factory() as write_session:
@@ -384,7 +464,16 @@ async def execute_chat_run(
                 content=answer_text,
                 run_id=str(run_id),
                 citations_json=matched_citations or None,
+                verification_json=verification_payload,
             )
+            if prompt_injection_detected:
+                await AuditService(write_session).record_event(
+                    user_id=user_id,
+                    action="chat.prompt_injection_flagged",
+                    resource_type="conversation",
+                    resource_id=str(conversation_id),
+                    details={"run_id": str(run_id)},
+                )
             run = await conv_repo.get_run_for_user(run_id=run_id, user_id=user_id)
             if run is not None:
                 run.assistant_message_id = assistant_msg.id

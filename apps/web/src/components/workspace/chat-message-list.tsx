@@ -1,11 +1,21 @@
 "use client";
 
-import { Bot, CheckCircle2, FileText, Loader2, Sparkles, User as UserIcon } from "lucide-react";
+import {
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  FileText,
+  Loader2,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  User as UserIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { formatPageSpan } from "@/components/library/formatters";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
-import type { CitationRef, MessageItem, SseStepEvent } from "@/types/api";
+import type { CitationRef, MessageItem, SseStepEvent, VerificationReport } from "@/types/api";
 
 interface ChatMessageListProps {
   messages: MessageItem[];
@@ -13,6 +23,7 @@ interface ChatMessageListProps {
   activeSteps: SseStepEvent[];
   streamingContent: string;
   streamingCitations: CitationRef[];
+  streamingVerification?: VerificationReport | null;
 }
 
 export function ChatMessageList({
@@ -21,6 +32,7 @@ export function ChatMessageList({
   activeSteps,
   streamingContent,
   streamingCitations,
+  streamingVerification,
 }: ChatMessageListProps) {
   if (messages.length === 0 && !isStreaming) {
     return (
@@ -68,6 +80,10 @@ export function ChatMessageList({
             {msg.citations_json && msg.citations_json.length > 0 ? (
               <CitationStrip citations={msg.citations_json} />
             ) : null}
+
+            {!isUser && msg.verification_json ? (
+              <VerificationStrip verification={msg.verification_json} />
+            ) : null}
           </div>
         );
       })}
@@ -108,6 +124,9 @@ export function ChatMessageList({
           </div>
 
           {streamingCitations.length > 0 ? <CitationStrip citations={streamingCitations} /> : null}
+          {streamingVerification ? (
+            <VerificationStrip verification={streamingVerification} />
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -165,6 +184,50 @@ function CitationStrip({ citations }: { citations: CitationRef[] }) {
           </div>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+function VerificationStrip({ verification }: { verification: VerificationReport }) {
+  const confidencePct = Math.round(verification.confidence * 100);
+  const hasWarnings =
+    verification.invalid_citations.length > 0 || verification.unsupported_warnings.length > 0;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--border)]/70 pt-2.5 text-[11px]">
+      {verification.verified ? (
+        <Badge variant="success">
+          <ShieldCheck className="mr-1 h-3 w-3" />
+          Verified · {confidencePct}% confidence
+        </Badge>
+      ) : (
+        <Badge variant="warning">
+          <AlertTriangle className="mr-1 h-3 w-3" />
+          Unverified · {confidencePct}% confidence
+        </Badge>
+      )}
+      {verification.cited_documents.length > 0 ? (
+        <span className="text-[var(--muted)]">
+          Grounded in {verification.cited_documents.length}{" "}
+          {verification.cited_documents.length === 1 ? "source" : "sources"}
+          {verification.retrieval_attempts > 1
+            ? ` · ${verification.retrieval_attempts} retrieval passes`
+            : ""}
+        </span>
+      ) : null}
+      {verification.prompt_injection_detected ? (
+        <Badge variant="warning">
+          <ShieldAlert className="mr-1 h-3 w-3" />
+          Untrusted Prompt Guard Active
+        </Badge>
+      ) : null}
+      {hasWarnings ? (
+        <span
+          className="text-amber-300"
+          title={[...verification.invalid_citations, ...verification.unsupported_warnings].join(" | ")}
+        >
+          {verification.invalid_citations[0] ?? verification.unsupported_warnings[0]}
+        </span>
+      ) : null}
     </div>
   );
 }

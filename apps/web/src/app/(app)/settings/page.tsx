@@ -24,6 +24,7 @@ const ACTION_FILTERS = [
   { value: "document.update", label: "document.update" },
   { value: "document.delete", label: "document.delete" },
   { value: "chat.turn_start", label: "chat.turn_start" },
+  { value: "chat.prompt_injection_flagged", label: "chat.prompt_injection_flagged" },
   { value: "conversation.delete", label: "conversation.delete" },
 ] as const;
 

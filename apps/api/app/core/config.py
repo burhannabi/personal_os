@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     retrieval_rrf_k: int = 60
     retrieval_dense_limit: int = 20
     retrieval_lexical_limit: int = 20
+    retrieval_rerank_mode: Literal["heuristic", "ollama", "off"] = "heuristic"
+    retrieval_max_retries: int = 1
+    verification_llm_enabled: bool = False
 
     @property
     def database_url(self) -> str:

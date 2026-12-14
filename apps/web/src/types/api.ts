@@ -198,6 +198,7 @@ export interface SearchHit {
   score: number;
   lexical_score?: number | null;
   semantic_score?: number | null;
+  rerank_score?: number | null;
   match_sources?: string[];
   is_confidential: boolean;
   current_version: number;
@@ -207,11 +208,25 @@ export interface SearchResponse {
   query: string;
   mode?: RetrievalMode | string;
   mode_used?: string;
+  rerank_mode_used?: string;
   lexical_available?: boolean;
   semantic_available?: boolean;
   degraded_reason?: string | null;
   items: SearchHit[];
   total: number;
+}
+
+export interface VerificationReport {
+  verified: boolean;
+  confidence: number;
+  supported_claims: number;
+  total_claims: number;
+  cited_documents: string[];
+  invalid_citations: string[];
+  unsupported_warnings: string[];
+  prompt_injection_detected: boolean;
+  verification_mode: string;
+  retrieval_attempts: number;
 }
 
 export interface MessageItem {
@@ -221,6 +236,7 @@ export interface MessageItem {
   content: string;
   run_id: string | null;
   citations_json: CitationRef[] | null;
+  verification_json?: VerificationReport | null;
   created_at: string;
 }
 

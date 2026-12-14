@@ -282,6 +282,9 @@ export const searchApi = {
     projectId?: string;
     sourceType?: string;
     includeConfidential?: boolean;
+    dateFrom?: string;
+    dateTo?: string;
+    rerank?: boolean;
     limit?: number;
   }) => {
     const query = new URLSearchParams();
@@ -292,6 +295,9 @@ export const searchApi = {
     if (params.includeConfidential !== undefined) {
       query.set("include_confidential", String(params.includeConfidential));
     }
+    if (params.dateFrom) query.set("date_from", params.dateFrom);
+    if (params.dateTo) query.set("date_to", params.dateTo);
+    if (params.rerank !== undefined) query.set("rerank", String(params.rerank));
     if (params.limit !== undefined) query.set("limit", String(params.limit));
     return apiFetch<SearchResponse>(`/api/v1/search?${query.toString()}`);
   },

@@ -1,6 +1,7 @@
 """Hybrid RAG retrieval combining PostgreSQL FTS lexical search and Qdrant dense vectors via RRF."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -16,6 +17,12 @@ from app.ingestion.vector_store import (
     build_vector_store,
 )
 from app.repositories.chunk_repository import ChunkRepository, LexicalHit, build_snippet
+from app.retrieval.reranker import (
+    RerankInput,
+    RerankMode,
+    apply_rerank_scores,
+    rerank_chunks,
+)
 
 RetrievalMode = Literal["hybrid", "lexical", "semantic"]
 
@@ -39,6 +46,7 @@ class RetrievedChunk:
     score: float
     lexical_score: float | None
     semantic_score: float | None
+    rerank_score: float | None
     match_sources: list[str]
 
 
@@ -49,6 +57,7 @@ class RetrievalResult:
     query: str
     mode_requested: RetrievalMode
     mode_used: str
+    rerank_mode_used: str
     lexical_available: bool
     semantic_available: bool
     degraded_reason: str | None
@@ -89,6 +98,8 @@ class RetrievalService:
         project_id: UUID | None,
         source_type: str | None,
         include_confidential: bool,
+        date_from: datetime | None,
+        date_to: datetime | None,
         relaxed_lexical: bool,
         limit: int,
     ) -> list[LexicalHit]:
@@ -98,6 +109,8 @@ class RetrievalService:
             project_id=project_id,
             source_type=source_type,
             include_confidential=include_confidential,
+            date_from=date_from,
+            date_to=date_to,
             relaxed_or=relaxed_lexical,
             limit=limit,
         )
@@ -110,6 +123,8 @@ class RetrievalService:
         project_id: UUID | None,
         source_type: str | None,
         include_confidential: bool,
+        date_from: datetime | None,
+        date_to: datetime | None,
         limit: int,
     ) -> tuple[list[VectorHit], bool, str | None]:
         logger = structlog.get_logger(__name__)
@@ -126,6 +141,8 @@ class RetrievalService:
                 project_id=project_id,
                 source_type=source_type,
                 include_confidential=include_confidential,
+                date_from=date_from,
+                date_to=date_to,
                 limit=limit,
             )
             return hits, True, None
@@ -142,16 +159,21 @@ class RetrievalService:
         project_id: UUID | None = None,
         source_type: str | None = None,
         include_confidential: bool = True,
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
         relaxed_lexical: bool = False,
+        rerank: bool = True,
+        rerank_mode: RerankMode | None = None,
         limit: int = 10,
     ) -> RetrievalResult:
-        """Retrieve ranked chunks across requested lexical, semantic, or RRF hybrid channels."""
+        """Retrieve ranked chunks across lexical, semantic, or RRF hybrid channels."""
         cleaned = query.strip()
         if not cleaned:
             return RetrievalResult(
                 query=cleaned,
                 mode_requested=mode,
                 mode_used=mode,
+                rerank_mode_used="off",
                 lexical_available=mode != "semantic",
                 semantic_available=False,
                 degraded_reason=None,
@@ -167,25 +189,29 @@ class RetrievalService:
         degraded_reason: str | None = None
 
         if run_lex:
-            lex_limit = max(limit, self._settings.retrieval_lexical_limit)
+            lex_limit = max(limit * 2, self._settings.retrieval_lexical_limit)
             lex_hits = await self._run_lexical(
                 user_id=user_id,
                 query=cleaned,
                 project_id=project_id,
                 source_type=source_type,
                 include_confidential=include_confidential,
+                date_from=date_from,
+                date_to=date_to,
                 relaxed_lexical=relaxed_lexical,
                 limit=lex_limit,
             )
 
         if run_sem:
-            sem_limit = max(limit, self._settings.retrieval_dense_limit)
+            sem_limit = max(limit * 2, self._settings.retrieval_dense_limit)
             sem_hits, semantic_available, degraded_reason = await self._run_semantic(
                 user_id=user_id,
                 query=cleaned,
                 project_id=project_id,
                 source_type=source_type,
                 include_confidential=include_confidential,
+                date_from=date_from,
+                date_to=date_to,
                 limit=sem_limit,
             )
 
@@ -206,6 +232,8 @@ class RetrievalService:
             project_id=project_id,
             source_type=source_type,
             include_confidential=include_confidential,
+            date_from=date_from,
+            date_to=date_to,
         )
 
         valid_sem_rank = 0
@@ -258,6 +286,7 @@ class RetrievalService:
                     semantic_score=(
                         round(acc.vector_hit.score, 4) if acc.vector_hit is not None else None
                     ),
+                    rerank_score=None,
                     match_sources=acc.match_sources,
                 )
             )
@@ -272,6 +301,33 @@ class RetrievalService:
             reverse=True,
         )
 
+        effective_rerank: RerankMode = (
+            rerank_mode if rerank_mode is not None else self._settings.retrieval_rerank_mode
+        )
+        if not rerank:
+            effective_rerank = "off"
+
+        rerank_mode_used = "off"
+        if scored and effective_rerank != "off":
+            pool = scored[: max(limit * 2, 12)]
+            rerank_inputs = [
+                RerankInput(
+                    key=str(item.chunk_id),
+                    title=item.document_title,
+                    section=item.section,
+                    content=item.content,
+                    base_score=item.score,
+                )
+                for item in pool
+            ]
+            reranked_pairs, rerank_mode_used = await rerank_chunks(
+                query=cleaned,
+                candidates=rerank_inputs,
+                mode=effective_rerank,
+                ollama_client=self._ollama,
+            )
+            scored = apply_rerank_scores(pool, reranked_pairs)
+
         if mode == "hybrid":
             mode_used = "hybrid" if semantic_available else "lexical_fallback"
         else:
@@ -281,6 +337,7 @@ class RetrievalService:
             query=cleaned,
             mode_requested=mode,
             mode_used=mode_used,
+            rerank_mode_used=rerank_mode_used,
             lexical_available=run_lex,
             semantic_available=semantic_available,
             degraded_reason=degraded_reason,

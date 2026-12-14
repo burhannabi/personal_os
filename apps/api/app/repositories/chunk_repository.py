@@ -2,9 +2,10 @@
 
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import case, delete, func, literal_column, or_, select, update
+from sqlalchemy import ColumnElement, case, delete, func, literal_column, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ingestion.models import ChunkCandidate
@@ -206,6 +207,36 @@ class ChunkRepository:
         items = list((await self._session.execute(stmt)).scalars().all())
         return items, total
 
+    def _build_scope_date_filters(
+        self,
+        *,
+        project_id: UUID | None,
+        source_type: str | None,
+        include_confidential: bool,
+        date_from: datetime | None,
+        date_to: datetime | None,
+    ) -> list[ColumnElement[bool]]:
+        extra: list[ColumnElement[bool]] = []
+        if project_id is not None:
+            extra.append(Document.project_id == project_id)
+        if source_type is not None:
+            extra.append(Document.source_type == source_type)
+        if not include_confidential:
+            extra.append(Document.is_confidential.is_(False))
+        if date_from is not None:
+            aware_from = (
+                date_from.replace(tzinfo=UTC)
+                if date_from.tzinfo is None
+                else date_from.astimezone(UTC)
+            )
+            extra.append(Document.created_at >= aware_from)
+        if date_to is not None:
+            aware_to = (
+                date_to.replace(tzinfo=UTC) if date_to.tzinfo is None else date_to.astimezone(UTC)
+            )
+            extra.append(Document.created_at <= aware_to)
+        return extra
+
     async def search_lexical(
         self,
         *,
@@ -214,6 +245,8 @@ class ChunkRepository:
         project_id: UUID | None = None,
         source_type: str | None = None,
         include_confidential: bool = True,
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
         relaxed_or: bool = False,
         limit: int = 10,
     ) -> list[LexicalHit]:
@@ -262,18 +295,19 @@ class ChunkRepository:
                 else_=0.0,
             ) + case((exact_match, 0.35), else_=0.0)
 
-        filters = [
+        filters: list[ColumnElement[bool]] = [
             Document.user_id == user_id,
             Document.deleted_at.is_(None),
             DocumentVersion.is_current.is_(True),
             match_expr,
+            *self._build_scope_date_filters(
+                project_id=project_id,
+                source_type=source_type,
+                include_confidential=include_confidential,
+                date_from=date_from,
+                date_to=date_to,
+            ),
         ]
-        if project_id is not None:
-            filters.append(Document.project_id == project_id)
-        if source_type is not None:
-            filters.append(Document.source_type == source_type)
-        if not include_confidential:
-            filters.append(Document.is_confidential.is_(False))
 
         stmt = (
             select(
@@ -314,23 +348,26 @@ class ChunkRepository:
         project_id: UUID | None = None,
         source_type: str | None = None,
         include_confidential: bool = True,
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
     ) -> dict[UUID, LexicalHit]:
         """Hydrate canonical chunk and document metadata for a set of chunk IDs."""
         if not chunk_ids:
             return {}
 
-        filters = [
+        filters: list[ColumnElement[bool]] = [
             Chunk.id.in_(chunk_ids),
             Document.user_id == user_id,
             Document.deleted_at.is_(None),
             DocumentVersion.is_current.is_(True),
+            *self._build_scope_date_filters(
+                project_id=project_id,
+                source_type=source_type,
+                include_confidential=include_confidential,
+                date_from=date_from,
+                date_to=date_to,
+            ),
         ]
-        if project_id is not None:
-            filters.append(Document.project_id == project_id)
-        if source_type is not None:
-            filters.append(Document.source_type == source_type)
-        if not include_confidential:
-            filters.append(Document.is_confidential.is_(False))
 
         stmt = (
             select(

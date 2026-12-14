@@ -1,12 +1,13 @@
 import { ApiError } from "@/lib/api-client";
 import { getApiBaseUrl } from "@/lib/env";
 import { useAuthStore } from "@/stores/auth-store";
-import type { ApiErrorEnvelope, CitationRef, SseStepEvent } from "@/types/api";
+import type { ApiErrorEnvelope, CitationRef, SseStepEvent, VerificationReport } from "@/types/api";
 
 export interface StreamChatCallbacks {
   onStep?: (step: SseStepEvent) => void;
   onToken?: (delta: string) => void;
   onCitations?: (citations: CitationRef[]) => void;
+  onVerification?: (verification: VerificationReport) => void;
   onDone?: (payload: {
     run_id: string;
     conversation_id: string;
@@ -115,6 +116,10 @@ function dispatchSseBlock(rawBlock: string, callbacks: StreamChatCallbacks): voi
       ? (parsed.citations as CitationRef[])
       : [];
     callbacks.onCitations?.(citations);
+  } else if (eventType === "verification") {
+    if (parsed.verification && typeof parsed.verification === "object") {
+      callbacks.onVerification?.(parsed.verification as VerificationReport);
+    }
   } else if (eventType === "done") {
     callbacks.onDone?.(
       parsed as {

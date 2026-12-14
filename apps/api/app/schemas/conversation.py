@@ -21,6 +21,21 @@ class CitationRef(BaseModel):
     excerpt: str | None = None
 
 
+class VerificationReport(BaseModel):
+    """Deterministic and optional LLM faithfulness check attached to an assistant reply."""
+
+    verified: bool
+    confidence: float
+    supported_claims: int
+    total_claims: int
+    cited_documents: list[str] = Field(default_factory=list)
+    invalid_citations: list[str] = Field(default_factory=list)
+    unsupported_warnings: list[str] = Field(default_factory=list)
+    prompt_injection_detected: bool = False
+    verification_mode: str = "deterministic"
+    retrieval_attempts: int = 1
+
+
 class ChatRequest(BaseModel):
     """Payload to start a conversational turn."""
 
@@ -49,6 +64,7 @@ class MessageResponse(BaseModel):
     content: str
     run_id: str | None
     citations_json: list[CitationRef] | None = None
+    verification_json: VerificationReport | None = None
     created_at: datetime
 
 

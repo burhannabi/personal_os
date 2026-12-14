@@ -10,7 +10,12 @@ import { ChatMessageList } from "@/components/workspace/chat-message-list";
 import { ConversationSidebar } from "@/components/workspace/conversation-sidebar";
 import { ApiError, chatApi, conversationsApi, healthApi, projectsApi } from "@/lib/api-client";
 import { streamChatRun } from "@/lib/sse-client";
-import type { CitationRef, MessageItem, SseStepEvent } from "@/types/api";
+import type {
+  CitationRef,
+  MessageItem,
+  SseStepEvent,
+  VerificationReport,
+} from "@/types/api";
 
 export default function WorkspacePage() {
   const queryClient = useQueryClient();
@@ -23,6 +28,9 @@ export default function WorkspacePage() {
   const [activeSteps, setActiveSteps] = useState<SseStepEvent[]>([]);
   const [streamingContent, setStreamingContent] = useState("");
   const [streamingCitations, setStreamingCitations] = useState<CitationRef[]>([]);
+  const [streamingVerification, setStreamingVerification] = useState<VerificationReport | null>(
+    null,
+  );
   const [streamError, setStreamError] = useState<string | null>(null);
 
   const projectsQuery = useQuery({
@@ -57,6 +65,7 @@ export default function WorkspacePage() {
     setActiveSteps([]);
     setStreamingContent("");
     setStreamingCitations([]);
+    setStreamingVerification(null);
     setIsStreaming(false);
   }
 
@@ -79,6 +88,7 @@ export default function WorkspacePage() {
     setActiveSteps([]);
     setStreamingContent("");
     setStreamingCitations([]);
+    setStreamingVerification(null);
     setIsStreaming(true);
 
     const controller = new AbortController();
@@ -108,6 +118,9 @@ export default function WorkspacePage() {
           },
           onCitations: (citations) => {
             setStreamingCitations(citations);
+          },
+          onVerification: (verification) => {
+            setStreamingVerification(verification);
           },
           onErrorEvent: (msg) => {
             setStreamError(msg);
@@ -215,6 +228,7 @@ export default function WorkspacePage() {
                 activeSteps={activeSteps}
                 streamingContent={streamingContent}
                 streamingCitations={streamingCitations}
+                streamingVerification={streamingVerification}
               />
             </CardContent>
           </Card>

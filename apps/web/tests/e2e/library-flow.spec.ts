@@ -74,6 +74,7 @@ test("knowledge library lifecycle: project creation, upload, dedup, preview, ver
 
   await page.selectOption('select[aria-label="Search retrieval mode"]', "lexical");
   await expect(page.getByText("Lexical", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/Rerank: heuristic/)).toBeVisible();
 
   // 8. Trigger Re-index and verify status returns to indexed
   await page.click('button:has-text("Re-index")');

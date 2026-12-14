@@ -91,6 +91,7 @@ async def _sync_vectors_for_document(
             access_scope=access_scope,
             is_confidential=doc.is_confidential,
             current_version=current_ver.version,
+            document_created_at=doc.created_at,
             chunks=chunks,
             vectors=vectors,
         )

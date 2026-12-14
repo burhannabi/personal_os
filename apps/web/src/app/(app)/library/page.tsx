@@ -43,6 +43,8 @@ function KnowledgeLibraryContent() {
   const [contentQueryInput, setContentQueryInput] = useState("");
   const [submittedContentQuery, setSubmittedContentQuery] = useState("");
   const [searchMode, setSearchMode] = useState<RetrievalMode>("hybrid");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [offset, setOffset] = useState(0);
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(() =>
     searchParams.get("doc"),
@@ -79,6 +81,8 @@ function KnowledgeLibraryContent() {
       searchMode,
       selectedProjectId,
       sourceTypeFilter,
+      dateFrom,
+      dateTo,
     ],
     enabled: submittedContentQuery.length > 0,
     queryFn: () =>
@@ -87,6 +91,8 @@ function KnowledgeLibraryContent() {
         mode: searchMode,
         projectId: selectedProjectId ?? undefined,
         sourceType: sourceTypeFilter || undefined,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
         limit: 10,
       }),
   });
@@ -106,6 +112,8 @@ function KnowledgeLibraryContent() {
   function clearContentSearch() {
     setContentQueryInput("");
     setSubmittedContentQuery("");
+    setDateFrom("");
+    setDateTo("");
   }
 
   const projects = projectsQuery.data?.items ?? [];
@@ -177,6 +185,22 @@ function KnowledgeLibraryContent() {
                   <option value="lexical">Lexical (FTS)</option>
                   <option value="semantic">Semantic (Vector)</option>
                 </select>
+                <input
+                  type="date"
+                  aria-label="Search date from"
+                  title="Filter documents indexed on or after this date"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  className="h-10 rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] px-2.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <input
+                  type="date"
+                  aria-label="Search date to"
+                  title="Filter documents indexed on or before this date"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  className="h-10 rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] px-2.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
                 <Button type="submit" size="sm" isLoading={contentSearchQuery.isFetching}>
                   Search Content
                 </Button>
@@ -222,6 +246,10 @@ function KnowledgeLibraryContent() {
                         <span className="text-white">
                           {contentSearchQuery.data.mode_used ?? searchMode}
                         </span>
+                        {contentSearchQuery.data.rerank_mode_used &&
+                        contentSearchQuery.data.rerank_mode_used !== "off"
+                          ? ` · Rerank: ${contentSearchQuery.data.rerank_mode_used}`
+                          : ""}
                       </span>
                       {contentSearchQuery.data.mode_used === "lexical_fallback" ? (
                         <span className="text-amber-300">

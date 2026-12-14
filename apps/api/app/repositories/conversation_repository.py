@@ -106,6 +106,7 @@ class ConversationRepository:
         content: str,
         run_id: str | None = None,
         citations_json: list[dict[str, Any]] | None = None,
+        verification_json: dict[str, Any] | None = None,
     ) -> Message:
         """Append a message and touch parent conversation's updated_at timestamp."""
         message = Message(
@@ -114,6 +115,7 @@ class ConversationRepository:
             content=content,
             run_id=run_id,
             citations_json=citations_json,
+            verification_json=verification_json,
         )
         self._session.add(message)
         conversation.updated_at = datetime.now(UTC)

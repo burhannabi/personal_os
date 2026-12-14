@@ -52,6 +52,7 @@ class Message(UUIDPrimaryKeyMixin, Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     run_id: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
     citations_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
+    verification_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

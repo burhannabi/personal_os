@@ -44,6 +44,7 @@ test("ai workspace flow: scoped prompt, SSE streaming, clickable citations, pers
   // 4. Verify SSE-streamed response and chunk-grounded section + excerpt citations persist
   await expect(page.getByText("2 messages persisted")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText("Supporting Sources")).toBeVisible();
+  await expect(page.getByText(/Verified · /)).toBeVisible();
   const citationLink = page.locator('a[href^="/library?doc="]', { hasText: "atg_spec.md" });
   await expect(citationLink).toBeVisible();
   await expect(citationLink).toContainText("Retrieval Architecture");

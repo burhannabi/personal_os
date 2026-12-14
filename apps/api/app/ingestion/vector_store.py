@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -207,6 +208,11 @@ class QdrantVectorStore:
                         field_name=field_name,
                         field_schema=models.PayloadSchemaType.KEYWORD,
                     )
+                await client.create_payload_index(
+                    collection_name=self._collection_name,
+                    field_name="created_at_ts",
+                    field_schema=models.PayloadSchemaType.FLOAT,
+                )
         except VectorStoreError:
             raise
         except Exception as exc:
@@ -240,6 +246,7 @@ class QdrantVectorStore:
         access_scope: str,
         is_confidential: bool,
         current_version: int,
+        document_created_at: datetime | None = None,
         chunks: Sequence[Chunk],
         vectors: Sequence[Sequence[float]],
         batch_size: int = 128,
@@ -257,8 +264,25 @@ class QdrantVectorStore:
         vector_size = len(vectors[0])
         await self.ensure_collection(vector_size)
 
+        doc_ts: float | None = None
+        if document_created_at is not None:
+            aware = (
+                document_created_at.replace(tzinfo=UTC)
+                if document_created_at.tzinfo is None
+                else document_created_at.astimezone(UTC)
+            )
+            doc_ts = aware.timestamp()
+
         points: list[models.PointStruct] = []
         for chunk, vec in zip(chunks, vectors, strict=True):
+            chunk_ts = doc_ts
+            if chunk_ts is None and chunk.created_at is not None:
+                aware_c = (
+                    chunk.created_at.replace(tzinfo=UTC)
+                    if chunk.created_at.tzinfo is None
+                    else chunk.created_at.astimezone(UTC)
+                )
+                chunk_ts = aware_c.timestamp()
             payload: dict[str, Any] = {
                 "chunk_id": str(chunk.id),
                 "document_id": str(document_id),
@@ -270,6 +294,7 @@ class QdrantVectorStore:
                 "access_scope": access_scope,
                 "is_confidential": is_confidential,
                 "current_version": current_version,
+                "created_at_ts": chunk_ts,
                 "section": chunk.section,
                 "page_start": chunk.page_start,
                 "page_end": chunk.page_end,
@@ -338,9 +363,11 @@ class QdrantVectorStore:
         project_id: UUID | None = None,
         source_type: str | None = None,
         include_confidential: bool = True,
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
         limit: int = 20,
     ) -> list[VectorHit]:
-        """Execute user-isolated cosine similarity search with metadata filters."""
+        """Execute user-isolated cosine similarity search with metadata & temporal filters."""
         if not self._enabled or not query_vector:
             return []
 
@@ -362,6 +389,27 @@ class QdrantVectorStore:
                 models.FieldCondition(
                     key="source_type",
                     match=models.MatchValue(value=source_type),
+                )
+            )
+        if date_from is not None or date_to is not None:
+            gte_ts = (
+                (date_from.replace(tzinfo=UTC) if date_from.tzinfo is None else date_from)
+                .astimezone(UTC)
+                .timestamp()
+                if date_from is not None
+                else None
+            )
+            lte_ts = (
+                (date_to.replace(tzinfo=UTC) if date_to.tzinfo is None else date_to)
+                .astimezone(UTC)
+                .timestamp()
+                if date_to is not None
+                else None
+            )
+            must_conditions.append(
+                models.FieldCondition(
+                    key="created_at_ts",
+                    range=models.Range(gte=gte_ts, lte=lte_ts),
                 )
             )
 
