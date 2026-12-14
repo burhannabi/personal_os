@@ -41,6 +41,22 @@ class Settings(BaseSettings):
         default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
     )
 
+    qdrant_enabled: bool = True
+    qdrant_url: str = "http://127.0.0.1:6333"
+    qdrant_api_key: SecretStr | None = None
+    qdrant_collection_name: str = "personal_os_chunks"
+    qdrant_timeout_seconds: float = 5.0
+
+    ollama_enabled: bool = True
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_embed_model: str = "nomic-embed-text"
+    ollama_chat_model: str = "llama3.2"
+    ollama_timeout_seconds: float = 30.0
+
+    retrieval_rrf_k: int = 60
+    retrieval_dense_limit: int = 20
+    retrieval_lexical_limit: int = 20
+
     @property
     def database_url(self) -> str:
         """Return explicit DATABASE_URL or construct an asyncpg DSN."""

@@ -66,11 +66,14 @@ test("knowledge library lifecycle: project creation, upload, dedup, preview, ver
   await expect(page.getByText("Version History (2)")).toBeVisible();
   await expect(page.locator("tbody")).toContainText("indexed", { timeout: 10_000 });
 
-  // 7. Search indexed document content inside Knowledge Library
+  // 7. Search indexed document content inside Knowledge Library (hybrid & lexical modes)
   await page.fill('input[aria-label="Search indexed content"]', "ATG-2099");
   await page.click('button:has-text("Search Content")');
   await expect(page.getByText(/1 match for .*ATG-2099/)).toBeVisible();
   await expect(page.getByText("ATG Notes v2").first()).toBeVisible();
+
+  await page.selectOption('select[aria-label="Search retrieval mode"]', "lexical");
+  await expect(page.getByText("Lexical", { exact: true }).first()).toBeVisible();
 
   // 8. Trigger Re-index and verify status returns to indexed
   await page.click('button:has-text("Re-index")');

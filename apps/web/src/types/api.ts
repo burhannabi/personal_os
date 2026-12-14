@@ -39,6 +39,30 @@ export interface HealthReadyResponse {
   checks: Record<string, string>;
 }
 
+export interface AiHealthResponse {
+  qdrant: {
+    enabled: boolean;
+    reachable: boolean;
+    collection_name: string;
+    collection_exists: boolean;
+    points_count: number | null;
+    vector_size: number | null;
+    error: string | null;
+  };
+  ollama: {
+    enabled: boolean;
+    reachable: boolean;
+    embed_model: string;
+    chat_model: string;
+    embed_model_available: boolean;
+    chat_model_available: boolean;
+    models: string[];
+    error: string | null;
+  };
+}
+
+export type RetrievalMode = "hybrid" | "lexical" | "semantic";
+
 export interface AuditLogItem {
   id: string;
   user_id: string | null;
@@ -172,12 +196,20 @@ export interface SearchHit {
   page_end: number | null;
   snippet: string;
   score: number;
+  lexical_score?: number | null;
+  semantic_score?: number | null;
+  match_sources?: string[];
   is_confidential: boolean;
   current_version: number;
 }
 
 export interface SearchResponse {
   query: string;
+  mode?: RetrievalMode | string;
+  mode_used?: string;
+  lexical_available?: boolean;
+  semantic_available?: boolean;
+  degraded_reason?: string | null;
   items: SearchHit[];
   total: number;
 }

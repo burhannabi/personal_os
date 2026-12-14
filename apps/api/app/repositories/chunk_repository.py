@@ -305,3 +305,56 @@ class ChunkRepository:
             )
             for row in rows
         ]
+
+    async def get_hits_by_chunk_ids(
+        self,
+        *,
+        chunk_ids: list[UUID],
+        user_id: UUID,
+        project_id: UUID | None = None,
+        source_type: str | None = None,
+        include_confidential: bool = True,
+    ) -> dict[UUID, LexicalHit]:
+        """Hydrate canonical chunk and document metadata for a set of chunk IDs."""
+        if not chunk_ids:
+            return {}
+
+        filters = [
+            Chunk.id.in_(chunk_ids),
+            Document.user_id == user_id,
+            Document.deleted_at.is_(None),
+            DocumentVersion.is_current.is_(True),
+        ]
+        if project_id is not None:
+            filters.append(Document.project_id == project_id)
+        if source_type is not None:
+            filters.append(Document.source_type == source_type)
+        if not include_confidential:
+            filters.append(Document.is_confidential.is_(False))
+
+        stmt = (
+            select(
+                Chunk,
+                Document.title,
+                Document.source_type,
+                Document.project_id,
+                Document.is_confidential,
+                DocumentVersion.version,
+            )
+            .join(Document, Chunk.document_id == Document.id)
+            .join(DocumentVersion, Chunk.document_version_id == DocumentVersion.id)
+            .where(*filters)
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return {
+            row[0].id: LexicalHit(
+                chunk=row[0],
+                document_title=str(row[1]),
+                source_type=str(row[2]),
+                project_id=row[3],
+                is_confidential=bool(row[4]),
+                current_version=int(row[5]),
+                score=0.0,
+            )
+            for row in rows
+        }

@@ -29,6 +29,9 @@ def _test_settings(upload_dir: Path) -> Settings:
         ),
         jwt_secret_key="test-only-secret-key-at-least-32-characters-long",
         upload_dir=str(upload_dir),
+        qdrant_enabled=False,
+        ollama_enabled=False,
+        qdrant_collection_name="personal_os_chunks_test",
         log_level="WARNING",
     )
 

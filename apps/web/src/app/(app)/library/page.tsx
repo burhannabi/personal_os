@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { documentsApi, projectsApi, searchApi } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
+import type { RetrievalMode } from "@/types/api";
 
 const SOURCE_TYPE_OPTIONS = [
   { value: "", label: "All types" },
@@ -41,6 +42,7 @@ function KnowledgeLibraryContent() {
   const [searchText, setSearchText] = useState("");
   const [contentQueryInput, setContentQueryInput] = useState("");
   const [submittedContentQuery, setSubmittedContentQuery] = useState("");
+  const [searchMode, setSearchMode] = useState<RetrievalMode>("hybrid");
   const [offset, setOffset] = useState(0);
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(() =>
     searchParams.get("doc"),
@@ -74,6 +76,7 @@ function KnowledgeLibraryContent() {
       "search",
       "chunks",
       submittedContentQuery,
+      searchMode,
       selectedProjectId,
       sourceTypeFilter,
     ],
@@ -81,6 +84,7 @@ function KnowledgeLibraryContent() {
     queryFn: () =>
       searchApi.query({
         q: submittedContentQuery,
+        mode: searchMode,
         projectId: selectedProjectId ?? undefined,
         sourceType: sourceTypeFilter || undefined,
         limit: 10,
@@ -146,8 +150,8 @@ function KnowledgeLibraryContent() {
             <CardHeader>
               <CardTitle>Search Indexed Content</CardTitle>
               <CardDescription>
-                Full-text search across parsed sections, tables, and exact identifiers (scoped by
-                active project and type filters).
+                Hybrid RAG retrieval combining PostgreSQL FTS lexical matching and Qdrant semantic
+                vectors with Reciprocal Rank Fusion (RRF).
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -163,6 +167,16 @@ function KnowledgeLibraryContent() {
                     className="h-10 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] pr-3 pl-9 text-sm text-white placeholder:text-[var(--muted)] focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
+                <select
+                  aria-label="Search retrieval mode"
+                  value={searchMode}
+                  onChange={(e) => setSearchMode(e.target.value as RetrievalMode)}
+                  className="h-10 rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] px-3 text-xs text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="hybrid">Hybrid (RRF)</option>
+                  <option value="lexical">Lexical (FTS)</option>
+                  <option value="semantic">Semantic (Vector)</option>
+                </select>
                 <Button type="submit" size="sm" isLoading={contentSearchQuery.isFetching}>
                   Search Content
                 </Button>
@@ -187,19 +201,40 @@ function KnowledgeLibraryContent() {
                     Failed to search indexed document content.
                   </p>
                 ) : !contentSearchQuery.data || contentSearchQuery.data.items.length === 0 ? (
-                  <p className="text-xs text-[var(--muted)]">
-                    No indexed chunks matched &ldquo;{submittedContentQuery}&rdquo;.
-                  </p>
+                  <div className="space-y-1 text-xs text-[var(--muted)]">
+                    <p>
+                      No indexed chunks matched &ldquo;{submittedContentQuery}&rdquo;.
+                    </p>
+                    {contentSearchQuery.data?.degraded_reason ? (
+                      <p className="text-amber-300">
+                        Vector engine note: semantic channel unavailable (
+                        {contentSearchQuery.data.degraded_reason}).
+                      </p>
+                    ) : null}
+                  </div>
                 ) : (
                   <div className="space-y-2">
-                    <p className="text-xs text-[var(--muted)]">
-                      {contentSearchQuery.data.total}{" "}
-                      {contentSearchQuery.data.total === 1 ? "match" : "matches"} for &ldquo;
-                      {contentSearchQuery.data.query}&rdquo;
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
+                      <span>
+                        {contentSearchQuery.data.total}{" "}
+                        {contentSearchQuery.data.total === 1 ? "match" : "matches"} for &ldquo;
+                        {contentSearchQuery.data.query}&rdquo; · Mode:{" "}
+                        <span className="text-white">
+                          {contentSearchQuery.data.mode_used ?? searchMode}
+                        </span>
+                      </span>
+                      {contentSearchQuery.data.mode_used === "lexical_fallback" ? (
+                        <span className="text-amber-300">
+                          Semantic channel offline — using PostgreSQL FTS
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="space-y-2">
                       {contentSearchQuery.data.items.map((hit) => {
                         const pageSpan = formatPageSpan(hit.page_start, hit.page_end);
+                        const sources = hit.match_sources ?? ["lexical"];
+                        const isHybridBoth =
+                          sources.includes("lexical") && sources.includes("semantic");
                         return (
                           <button
                             key={hit.chunk_id}
@@ -213,6 +248,13 @@ function KnowledgeLibraryContent() {
                               </span>
                               <Badge variant="default">{hit.source_type}</Badge>
                               <Badge variant="info">v{hit.current_version}</Badge>
+                              {isHybridBoth ? (
+                                <Badge variant="success">Hybrid Match</Badge>
+                              ) : sources.includes("semantic") ? (
+                                <Badge variant="info">Semantic</Badge>
+                              ) : (
+                                <Badge variant="default">Lexical</Badge>
+                              )}
                               {hit.section ? <Badge variant="info">{hit.section}</Badge> : null}
                               {pageSpan ? <Badge variant="default">{pageSpan}</Badge> : null}
                               {hit.is_confidential ? (

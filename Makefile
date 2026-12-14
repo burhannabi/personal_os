@@ -1,7 +1,7 @@
 .PHONY: db-up db-down db-logs up down docker-build docker-smoke api-sync api-migrate api-dev api-lint api-typecheck api-test web-install web-dev web-lint web-typecheck web-build check
 
 db-up:
-	docker compose up -d postgres --wait
+	docker compose up -d postgres qdrant --wait
 
 db-down:
 	docker compose down

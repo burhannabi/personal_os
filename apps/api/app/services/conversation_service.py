@@ -11,9 +11,16 @@ from uuid import UUID, uuid4
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.ai.ollama_client import (
+    OllamaClient,
+    OllamaError,
+    build_ollama_client,
+    build_rag_chat_messages,
+)
+from app.core.config import Settings, get_settings
 from app.core.exceptions import NotFoundError
+from app.ingestion.vector_store import QdrantVectorStore, build_vector_store
 from app.models.conversation import Conversation
-from app.repositories.chunk_repository import ChunkRepository, build_snippet
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.document_repository import DocumentRepository
 from app.repositories.project_repository import ProjectRepository
@@ -28,6 +35,7 @@ from app.schemas.conversation import (
     MessageResponse,
 )
 from app.services.audit_service import AuditService
+from app.services.retrieval_service import RetrievalResult, RetrievalService, RetrievedChunk
 from app.services.run_stream_broker import RunStreamBroker
 
 _TOKEN_RE = re.compile(r"\S+\s*")
@@ -101,7 +109,67 @@ async def _emit_event(
     await broker.notify(run_id)
 
 
-async def execute_phase1_chat_run(
+def _format_citation_location(citation: dict[str, Any]) -> str:
+    loc_parts: list[str] = []
+    if citation.get("section"):
+        loc_parts.append(f"Section: {citation['section']}")
+    if citation.get("page_start") is not None:
+        p_end = citation.get("page_end")
+        page_label = (
+            f"p. {citation['page_start']}"
+            if p_end is None or p_end == citation["page_start"]
+            else f"pp. {citation['page_start']}–{p_end}"
+        )
+        loc_parts.append(page_label)
+    return f" ({', '.join(loc_parts)})" if loc_parts else ""
+
+
+def _build_structured_fallback_answer(
+    *,
+    question: str,
+    scope_desc: str,
+    total_docs: int,
+    matched_citations: list[dict[str, Any]],
+    chunk_hits: list[RetrievedChunk],
+    semantic_used: bool,
+) -> str:
+    if chunk_hits:
+        evidence_lines = [
+            f"- **{c['title']}**{_format_citation_location(c)}: {c.get('excerpt') or ''}"
+            for c in matched_citations
+        ]
+        evidence_block = "\n".join(evidence_lines)
+        retrieval_mode_label = (
+            "Hybrid RRF (Qdrant + PostgreSQL FTS)" if semantic_used else "PostgreSQL FTS"
+        )
+        return (
+            f'Evidence retrieved for "{question}" ({scope_desc}):\n\n'
+            f"**Retrieved Knowledge Excerpts ({retrieval_mode_label})**:\n{evidence_block}\n\n"
+            "Start local Ollama (`ollama serve`) and ensure your configured chat model is pulled "
+            "to enable synthesized conversational answers grounded in these citations."
+        )
+    if matched_citations:
+        doc_bullets = "\n".join(
+            f"- **{c['title']}** ({c['source_type']}, v{c['version']})" for c in matched_citations
+        )
+        return (
+            f'Received your prompt: "{question}"\n\n'
+            f"**Workspace Status**: Your turn has been persisted in PostgreSQL "
+            f"and scoped to your {scope_desc} ({total_docs} documents available).\n\n"
+            f"**Matching Knowledge Library Documents**:\n{doc_bullets}\n\n"
+            "Start local Ollama (`ollama serve`) with a chat model pulled "
+            "for streamed LLM synthesis."
+        )
+    return (
+        f'Received your prompt: "{question}"\n\n'
+        f"**Workspace Status**: Your turn has been persisted in PostgreSQL "
+        f"and scoped to your {scope_desc} ({total_docs} documents currently uploaded).\n\n"
+        "Upload project documents in the Knowledge Library to index searchable chunks and "
+        "enable Hybrid RAG synthesis with local Ollama."
+    )
+
+
+async def execute_chat_run(
     *,
     run_id: UUID,
     user_id: UUID,
@@ -110,9 +178,15 @@ async def execute_phase1_chat_run(
     question: str,
     session_factory: async_sessionmaker[AsyncSession],
     broker: RunStreamBroker,
+    settings: Settings | None = None,
+    ollama_client: OllamaClient | None = None,
+    vector_store: QdrantVectorStore | None = None,
 ) -> None:
-    """Execute Phase 1 context-aware response shell and stream ordered SSE events."""
+    """Execute Hybrid RAG retrieval + local Ollama streamed synthesis and persist SSE events."""
     logger = structlog.get_logger(__name__)
+    effective_settings = settings or get_settings()
+    effective_ollama = ollama_client or build_ollama_client(effective_settings)
+    effective_vectors = vector_store or build_vector_store(effective_settings)
     seq = 0
 
     async def next_event(event_type: str, payload: dict[str, Any]) -> None:
@@ -137,17 +211,40 @@ async def execute_phase1_chat_run(
             },
         )
 
-        # Look up matching chunks via PostgreSQL FTS and fall back to document metadata
+        # Look up matching chunks via Hybrid RRF (PostgreSQL FTS + Qdrant) and library fallback
+        retrieval_result: RetrievalResult
+        history_turns: list[dict[str, str]] = []
         async with session_factory() as read_session:
-            chunk_repo = ChunkRepository(read_session)
-            doc_repo = DocumentRepository(read_session)
-            chunk_hits = await chunk_repo.search_lexical(
+            conv_repo = ConversationRepository(read_session)
+            thread = await conv_repo.get_by_id_for_user(
+                conversation_id=conversation_id,
+                user_id=user_id,
+                with_messages=True,
+            )
+            if thread is not None and thread.messages:
+                # Exclude current triggering turn if already the latest message
+                prior = [
+                    m
+                    for m in thread.messages
+                    if not (m.role == "user" and str(m.run_id) == str(run_id))
+                ]
+                history_turns = [{"role": m.role, "content": m.content} for m in prior[-6:]]
+
+            retrieval = RetrievalService(
+                read_session,
+                effective_settings,
+                ollama_client=effective_ollama,
+                vector_store=effective_vectors,
+            )
+            retrieval_result = await retrieval.retrieve(
                 user_id=user_id,
                 query=question,
+                mode="hybrid",
                 project_id=project_id,
-                relaxed_or=True,
+                relaxed_lexical=True,
                 limit=5,
             )
+            doc_repo = DocumentRepository(read_session)
             docs_rows, total_docs = await doc_repo.list_for_user(
                 user_id=user_id,
                 project_id=project_id,
@@ -155,20 +252,21 @@ async def execute_phase1_chat_run(
                 offset=0,
             )
 
+        chunk_hits = retrieval_result.items
         matched_citations: list[dict[str, Any]] = []
         if chunk_hits:
             for hit in chunk_hits:
                 matched_citations.append(
                     {
-                        "document_id": str(hit.chunk.document_id),
+                        "document_id": str(hit.document_id),
                         "title": hit.document_title,
                         "source_type": hit.source_type,
                         "version": hit.current_version,
-                        "chunk_id": str(hit.chunk.id),
-                        "section": hit.chunk.section,
-                        "page_start": hit.chunk.page_start,
-                        "page_end": hit.chunk.page_end,
-                        "excerpt": build_snippet(hit.chunk.content, question, max_len=220),
+                        "chunk_id": str(hit.chunk_id),
+                        "section": hit.section,
+                        "page_start": hit.page_start,
+                        "page_end": hit.page_end,
+                        "excerpt": hit.snippet,
                     }
                 )
         else:
@@ -187,86 +285,85 @@ async def execute_phase1_chat_run(
                 if len(matched_citations) >= 5:
                     break
 
+        if chunk_hits and retrieval_result.semantic_available:
+            lookup_label = f"Hybrid RAG matched {len(chunk_hits)} chunks (lexical + Qdrant RRF)"
+        elif chunk_hits:
+            lookup_label = (
+                f"Lexical retrieval matched {len(chunk_hits)} chunks across {total_docs} docs"
+            )
+        else:
+            lookup_label = f"Checked Knowledge Library ({total_docs} candidate docs)"
+
         await next_event(
             "step",
             {
                 "step": "context_lookup",
-                "label": (
-                    f"Lexical retrieval matched {len(chunk_hits)} chunks across {total_docs} docs"
-                    if chunk_hits
-                    else f"Checked Knowledge Library ({total_docs} candidate docs)"
-                ),
+                "label": lookup_label,
                 "status": "completed",
                 "matched_documents": len(matched_citations),
             },
         )
 
+        scope_desc = "selected project workspace" if project_id else "full Knowledge Library"
         await next_event(
             "step",
             {
                 "step": "response_generation",
-                "label": "Streaming workspace response",
+                "label": (
+                    f"Generating response ({effective_settings.ollama_chat_model})"
+                    if effective_settings.ollama_enabled
+                    else "Streaming workspace response"
+                ),
                 "status": "in_progress",
             },
         )
 
-        scope_desc = "selected project workspace" if project_id else "full Knowledge Library"
-        if chunk_hits:
-            evidence_lines: list[str] = []
-            for c in matched_citations:
-                loc_parts: list[str] = []
-                if c.get("section"):
-                    loc_parts.append(f"Section: {c['section']}")
-                if c.get("page_start") is not None:
-                    p_end = c.get("page_end")
-                    page_label = (
-                        f"p. {c['page_start']}"
-                        if p_end is None or p_end == c["page_start"]
-                        else f"pp. {c['page_start']}–{p_end}"
-                    )
-                    loc_parts.append(page_label)
-                loc = f" ({', '.join(loc_parts)})" if loc_parts else ""
-                excerpt = c.get("excerpt") or ""
-                evidence_lines.append(f"- **{c['title']}**{loc}: {excerpt}")
-            evidence_block = "\n".join(evidence_lines)
-            answer_text = (
-                f'Evidence retrieved for "{question}" ({scope_desc}):\n\n'
-                f"**Retrieved Knowledge Excerpts (PostgreSQL FTS)**:\n{evidence_block}\n\n"
-                "Semantic vector retrieval (Qdrant) and local Ollama answer synthesis "
-                "will build on these exact section/page citations in the next slice."
+        answer_text = ""
+        used_ollama = False
+        if effective_settings.ollama_enabled:
+            messages = build_rag_chat_messages(
+                question=question,
+                evidence_items=matched_citations,
+                history=history_turns,
+                scope_desc=scope_desc,
             )
-        elif matched_citations:
-            doc_bullets = "\n".join(
-                f"- **{c['title']}** ({c['source_type']}, v{c['version']})"
-                for c in matched_citations
-            )
-            answer_text = (
-                f'Received your prompt: "{question}"\n\n'
-                f"**Workspace Status**: Your turn has been persisted in PostgreSQL "
-                f"and scoped to your {scope_desc} ({total_docs} documents available).\n\n"
-                f"**Matching Knowledge Library Documents**:\n{doc_bullets}\n\n"
-                "Full semantic vector retrieval (Qdrant) and local Ollama synthesis "
-                "activate in the next Phase 2 slice."
-            )
-        else:
-            answer_text = (
-                f'Received your prompt: "{question}"\n\n'
-                f"**Workspace Status**: Your turn has been persisted in PostgreSQL "
-                f"and scoped to your {scope_desc} ({total_docs} documents currently uploaded).\n\n"
-                "Upload project documents in the Knowledge Library to index searchable chunks. "
-                "Semantic vector retrieval (Qdrant) and local Ollama synthesis "
-                "activate in the next Phase 2 slice."
-            )
-
-        # Stream answer cleanly in small word chunks
-        tokens = _TOKEN_RE.findall(answer_text) or [answer_text]
-        buffer = ""
-        for idx, piece in enumerate(tokens, start=1):
-            buffer += piece
-            if idx % 4 == 0 or idx == len(tokens):
-                await next_event("token", {"delta": buffer})
+            streamed_parts: list[str] = []
+            try:
                 buffer = ""
-                await asyncio.sleep(0.01)
+                async for delta in effective_ollama.stream_chat(messages):
+                    streamed_parts.append(delta)
+                    buffer += delta
+                    if len(buffer) >= 16:
+                        await next_event("token", {"delta": buffer})
+                        buffer = ""
+                if buffer:
+                    await next_event("token", {"delta": buffer})
+                if streamed_parts:
+                    answer_text = "".join(streamed_parts)
+                    used_ollama = True
+            except OllamaError as exc:
+                logger.warning("ollama_generation_fallback", error=str(exc))
+                if streamed_parts:
+                    answer_text = "".join(streamed_parts)
+                    used_ollama = True
+
+        if not used_ollama:
+            answer_text = _build_structured_fallback_answer(
+                question=question,
+                scope_desc=scope_desc,
+                total_docs=total_docs,
+                matched_citations=matched_citations,
+                chunk_hits=chunk_hits,
+                semantic_used=retrieval_result.semantic_available,
+            )
+            tokens = _TOKEN_RE.findall(answer_text) or [answer_text]
+            buffer = ""
+            for idx, piece in enumerate(tokens, start=1):
+                buffer += piece
+                if idx % 4 == 0 or idx == len(tokens):
+                    await next_event("token", {"delta": buffer})
+                    buffer = ""
+                    await asyncio.sleep(0.01)
 
         if matched_citations:
             await next_event("citations", {"citations": matched_citations})
@@ -323,14 +420,27 @@ async def execute_phase1_chat_run(
         )
 
 
+execute_phase1_chat_run = execute_chat_run
+
+
 class ConversationService:
     """Service coordinating conversation threads, chat turn initiation, and SSE streaming."""
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        settings: Settings | None = None,
+        ollama_client: OllamaClient | None = None,
+        vector_store: QdrantVectorStore | None = None,
+    ) -> None:
         self._session = session
         self._repo = ConversationRepository(session)
         self._projects = ProjectRepository(session)
         self._audit = AuditService(session)
+        self._settings = settings
+        self._ollama_client = ollama_client
+        self._vector_store = vector_store
 
     async def _verify_project(self, *, project_id: UUID | None, user_id: UUID) -> None:
         if project_id is None:
@@ -386,7 +496,7 @@ class ConversationService:
         await self._session.commit()
 
         broker.spawn(
-            execute_phase1_chat_run(
+            execute_chat_run(
                 run_id=run_id,
                 user_id=user_id,
                 conversation_id=conversation.id,
@@ -394,6 +504,9 @@ class ConversationService:
                 question=payload.message,
                 session_factory=session_factory,
                 broker=broker,
+                settings=self._settings,
+                ollama_client=self._ollama_client,
+                vector_store=self._vector_store,
             )
         )
 

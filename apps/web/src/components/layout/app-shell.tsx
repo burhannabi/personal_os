@@ -168,7 +168,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="hidden items-center gap-2 text-xs text-[var(--muted)] md:flex">
-            <span>Phase 1 · Identity, Knowledge Library & AI Workspace</span>
+            <span>Phase 2 · Hybrid RAG, Knowledge Library & AI Workspace</span>
           </div>
 
           <div className="flex items-center gap-3">

@@ -1,14 +1,17 @@
 """Document upload, library, versioning, preview, and deletion endpoints."""
 
+from typing import cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.ai.ollama_client import OllamaClient
 from app.api.deps import get_app_settings, get_current_user
 from app.core.config import Settings
 from app.core.database import get_db_session
+from app.ingestion.vector_store import QdrantVectorStore
 from app.models.user import User
 from app.schemas.document import (
     DocumentDetailResponse,
@@ -20,6 +23,22 @@ from app.services.document_service import DocumentService
 from app.services.run_stream_broker import RunStreamBroker
 
 router = APIRouter(prefix="/documents", tags=["documents"])
+
+
+def _build_document_service(
+    session: AsyncSession,
+    settings: Settings,
+    request: Request,
+) -> DocumentService:
+    return DocumentService(
+        session,
+        settings,
+        ollama_client=cast(OllamaClient | None, getattr(request.app.state, "ollama_client", None)),
+        vector_store=cast(
+            QdrantVectorStore | None, getattr(request.app.state, "vector_store", None)
+        ),
+    )
+
 
 _INLINE_SAFE_MIME_BY_SOURCE: dict[str, tuple[str, bool]] = {
     "txt": ("text/plain; charset=utf-8", True),
@@ -46,7 +65,7 @@ async def upload_document(
     """Upload a local document into the authenticated user's knowledge library."""
     session_factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
     broker: RunStreamBroker = request.app.state.run_broker
-    service = DocumentService(session, settings)
+    service = _build_document_service(session, settings, request)
     return await service.upload_document(
         user_id=current_user.id,
         upload_file=file,
@@ -74,7 +93,7 @@ async def upload_document_version(
     """Upload a new revision for an existing document."""
     session_factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
     broker: RunStreamBroker = request.app.state.run_broker
-    service = DocumentService(session, settings)
+    service = _build_document_service(session, settings, request)
     return await service.upload_new_version(
         document_id=document_id,
         user_id=current_user.id,
@@ -133,7 +152,7 @@ async def update_document(
     """Update document title, project assignment, or confidentiality."""
     session_factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
     broker: RunStreamBroker = request.app.state.run_broker
-    service = DocumentService(session, settings)
+    service = _build_document_service(session, settings, request)
     return await service.update_document(
         document_id=document_id,
         user_id=current_user.id,
@@ -154,7 +173,7 @@ async def reindex_document(
     """Re-enqueue document parsing and chunk indexing."""
     session_factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
     broker: RunStreamBroker = request.app.state.run_broker
-    service = DocumentService(session, settings)
+    service = _build_document_service(session, settings, request)
     return await service.reindex_document(
         document_id=document_id,
         user_id=current_user.id,
@@ -222,7 +241,7 @@ async def delete_document(
     """Soft-delete document and emit transactional outbox purge event."""
     session_factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
     broker: RunStreamBroker = request.app.state.run_broker
-    service = DocumentService(session, settings)
+    service = _build_document_service(session, settings, request)
     await service.delete_document(
         document_id=document_id,
         user_id=current_user.id,

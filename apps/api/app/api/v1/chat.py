@@ -1,13 +1,17 @@
 """Chat turn initiation and Server-Sent Events (SSE) stream endpoints (/api/v1/chat)."""
 
+from typing import cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.api.deps import get_current_user
+from app.ai.ollama_client import OllamaClient
+from app.api.deps import get_app_settings, get_current_user
+from app.core.config import Settings
 from app.core.database import get_db_session
+from app.ingestion.vector_store import QdrantVectorStore
 from app.models.user import User
 from app.schemas.conversation import ChatRequest, ChatStartResponse
 from app.services.conversation_service import ConversationService, stream_run_sse
@@ -35,11 +39,19 @@ async def start_chat_turn(
     request: Request,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_app_settings),
 ) -> ChatStartResponse:
     """Start a conversation turn and enqueue asynchronous SSE response streaming."""
     session_factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
     broker: RunStreamBroker = request.app.state.run_broker
-    service = ConversationService(session)
+    service = ConversationService(
+        session,
+        settings=settings,
+        ollama_client=cast(OllamaClient | None, getattr(request.app.state, "ollama_client", None)),
+        vector_store=cast(
+            QdrantVectorStore | None, getattr(request.app.state, "vector_store", None)
+        ),
+    )
     return await service.start_chat_turn(
         user_id=current_user.id,
         payload=payload,

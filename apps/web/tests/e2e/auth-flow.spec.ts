@@ -31,6 +31,7 @@ test("full-stack auth lifecycle: redirect, invalid login, register, audit trail,
   await expect(page.getByText("Welcome, E2E Tester")).toBeVisible();
   await expect(page.getByText("Role: admin")).toBeVisible();
   await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+  await expect(page.getByText("Hybrid RAG & Local AI Runtime")).toBeVisible();
   await expect(page.getByText("auth.login").first()).toBeVisible();
   await expect(page.getByText("auth.register").first()).toBeVisible();
 

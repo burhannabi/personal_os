@@ -1,7 +1,15 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Database, FolderOpen, Lock, MessageSquare, ShieldCheck, UserCheck } from "lucide-react";
+import {
+  Cpu,
+  Database,
+  FolderOpen,
+  Lock,
+  MessageSquare,
+  ShieldCheck,
+  UserCheck,
+} from "lucide-react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,6 +22,11 @@ export default function DashboardPage() {
   const healthQuery = useQuery({
     queryKey: ["health", "ready"],
     queryFn: healthApi.ready,
+  });
+
+  const aiHealthQuery = useQuery({
+    queryKey: ["health", "ai"],
+    queryFn: healthApi.ai,
   });
 
   const projectsQuery = useQuery({
@@ -128,6 +141,51 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardContent className="flex flex-wrap items-center justify-between gap-4 py-4">
+          <div className="flex items-center gap-3">
+            <Cpu className="h-5 w-5 text-blue-400" />
+            <div>
+              <p className="text-sm font-medium text-white">Hybrid RAG & Local AI Runtime</p>
+              <p className="text-xs text-[var(--muted)]">
+                PostgreSQL FTS lexical retrieval is always active; Qdrant vectors & Ollama local
+                models layer in seamlessly when available.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Badge variant={aiHealthQuery.data?.qdrant.reachable ? "success" : "warning"}>
+              Qdrant:{" "}
+              {aiHealthQuery.isPending
+                ? "Checking"
+                : aiHealthQuery.data?.qdrant.reachable
+                  ? `Ready (${aiHealthQuery.data.qdrant.points_count ?? 0} vectors)`
+                  : "Offline"}
+            </Badge>
+            <Badge
+              variant={
+                aiHealthQuery.data?.ollama.reachable &&
+                aiHealthQuery.data.ollama.embed_model_available &&
+                aiHealthQuery.data.ollama.chat_model_available
+                  ? "success"
+                  : "warning"
+              }
+            >
+              Ollama:{" "}
+              {aiHealthQuery.isPending
+                ? "Checking"
+                : !aiHealthQuery.data?.ollama.reachable
+                  ? "Offline (FTS fallback)"
+                  : aiHealthQuery.data.ollama.embed_model_available &&
+                      aiHealthQuery.data.ollama.chat_model_available
+                    ? `${aiHealthQuery.data.ollama.embed_model} + ${aiHealthQuery.data.ollama.chat_model}`
+                    : "Reachable (pull model)"}
+            </Badge>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>

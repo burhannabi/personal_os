@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.ai.ollama_client import build_ollama_client
 from app.api.v1.audit import router as audit_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.chat import router as chat_router
@@ -19,6 +20,7 @@ from app.core.database import build_engine, build_session_factory
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
+from app.ingestion.vector_store import build_vector_store
 from app.services.run_stream_broker import RunStreamBroker
 
 
@@ -31,6 +33,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.db_engine = engine
     app.state.session_factory = build_session_factory(engine)
     app.state.run_broker = broker
+    app.state.ollama_client = build_ollama_client(settings)
+    app.state.vector_store = build_vector_store(settings)
     try:
         yield
     finally:

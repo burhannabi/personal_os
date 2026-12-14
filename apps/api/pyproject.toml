@@ -10,6 +10,7 @@ dependencies = [
     "email-validator>=2.2.0",
     "fastapi>=0.115.0",
     "greenlet>=3.1.1",
+    "httpx>=0.28.1",
     "markdown-it-py>=4.3.0",
     "pandas>=3.1.2",
     "pwdlib[argon2]>=0.2.1",
@@ -20,6 +21,7 @@ dependencies = [
     "python-docx>=1.2.0",
     "python-multipart>=0.0.20",
     "python-pptx>=1.0.2",
+    "qdrant-client>=1.13.0",
     "sqlalchemy[asyncio]>=2.0.36",
     "structlog>=24.4.0",
     "uvicorn[standard]>=0.32.0",
@@ -27,7 +29,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28.1",
     "mypy>=1.14.0",
     "pandas-stubs>=3.1.2.261202",
     "pytest>=8.3.4",

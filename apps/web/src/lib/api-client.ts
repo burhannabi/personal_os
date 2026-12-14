@@ -1,6 +1,7 @@
 import { getApiBaseUrl } from "@/lib/env";
 import { useAuthStore } from "@/stores/auth-store";
 import type {
+  AiHealthResponse,
   ApiErrorEnvelope,
   AuditLogListResponse,
   ChatRequest,
@@ -16,6 +17,7 @@ import type {
   Project,
   ProjectListResponse,
   RegisterPayload,
+  RetrievalMode,
   SearchResponse,
   TokenResponse,
   UpdateDocumentPayload,
@@ -169,6 +171,7 @@ export const authApi = {
 
 export const healthApi = {
   ready: () => apiFetch<HealthReadyResponse>("/api/v1/health/ready", { skipAuth: true }),
+  ai: () => apiFetch<AiHealthResponse>("/api/v1/health/ai", { skipAuth: true }),
 };
 
 export const auditApi = {
@@ -275,6 +278,7 @@ export const documentsApi = {
 export const searchApi = {
   query: (params: {
     q: string;
+    mode?: RetrievalMode;
     projectId?: string;
     sourceType?: string;
     includeConfidential?: boolean;
@@ -282,6 +286,7 @@ export const searchApi = {
   }) => {
     const query = new URLSearchParams();
     query.set("q", params.q);
+    if (params.mode) query.set("mode", params.mode);
     if (params.projectId) query.set("project_id", params.projectId);
     if (params.sourceType) query.set("source_type", params.sourceType);
     if (params.includeConfidential !== undefined) {

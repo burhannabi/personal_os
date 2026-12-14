@@ -6,9 +6,11 @@ from uuid import UUID, uuid4
 from fastapi import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.ai.ollama_client import OllamaClient
 from app.core.config import Settings
 from app.core.exceptions import ConflictError, NotFoundError
 from app.ingestion.indexer import drain_outbox
+from app.ingestion.vector_store import QdrantVectorStore
 from app.models.document import Document
 from app.repositories.chunk_repository import ChunkRepository
 from app.repositories.document_repository import DocumentRepository
@@ -69,7 +71,14 @@ def _to_detail(doc: Document) -> DocumentDetailResponse:
 class DocumentService:
     """Service coordinating document ingestion, versioning, previews, and deletion."""
 
-    def __init__(self, session: AsyncSession, settings: Settings) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        settings: Settings,
+        *,
+        ollama_client: OllamaClient | None = None,
+        vector_store: QdrantVectorStore | None = None,
+    ) -> None:
         self._session = session
         self._settings = settings
         self._docs = DocumentRepository(session)
@@ -78,6 +87,8 @@ class DocumentService:
         self._outbox = OutboxRepository(session)
         self._audit = AuditService(session)
         self._storage = LocalStorageService(settings.upload_dir, settings.max_upload_bytes)
+        self._ollama_client = ollama_client
+        self._vector_store = vector_store
 
     def _schedule_outbox_drain(
         self,
@@ -93,6 +104,8 @@ class DocumentService:
                 session_factory=session_factory,
                 settings=self._settings,
                 lock=broker.outbox_lock,
+                ollama_client=self._ollama_client,
+                vector_store=self._vector_store,
             )
 
         broker.spawn(_run_drain())

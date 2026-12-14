@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ChunkResponse(BaseModel):
@@ -47,6 +47,9 @@ class SearchHitResponse(BaseModel):
     page_end: int | None
     snippet: str
     score: float
+    lexical_score: float | None = None
+    semantic_score: float | None = None
+    match_sources: list[str] = Field(default_factory=lambda: ["lexical"])
     is_confidential: bool
     current_version: int
 
@@ -55,5 +58,10 @@ class SearchResponse(BaseModel):
     """Search response payload for GET /api/v1/search."""
 
     query: str
+    mode: str = "hybrid"
+    mode_used: str = "lexical"
+    lexical_available: bool = True
+    semantic_available: bool = False
+    degraded_reason: str | None = None
     items: list[SearchHitResponse]
     total: int

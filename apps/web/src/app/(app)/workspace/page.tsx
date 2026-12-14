@@ -3,11 +3,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChatComposer } from "@/components/workspace/chat-composer";
 import { ChatMessageList } from "@/components/workspace/chat-message-list";
 import { ConversationSidebar } from "@/components/workspace/conversation-sidebar";
-import { ApiError, chatApi, conversationsApi, projectsApi } from "@/lib/api-client";
+import { ApiError, chatApi, conversationsApi, healthApi, projectsApi } from "@/lib/api-client";
 import { streamChatRun } from "@/lib/sse-client";
 import type { CitationRef, MessageItem, SseStepEvent } from "@/types/api";
 
@@ -27,6 +28,11 @@ export default function WorkspacePage() {
   const projectsQuery = useQuery({
     queryKey: ["projects", "list"],
     queryFn: () => projectsApi.list(),
+  });
+
+  const aiHealthQuery = useQuery({
+    queryKey: ["health", "ai"],
+    queryFn: healthApi.ai,
   });
 
   const conversationsQuery = useQuery({
@@ -143,15 +149,33 @@ export default function WorkspacePage() {
       : persistedMessages;
 
   const effectiveProjectId = detail ? (detail.project_id ?? "") : selectedProjectId;
+  const aiStatus = aiHealthQuery.data;
+  const ollamaReady = Boolean(aiStatus?.ollama.reachable && aiStatus.ollama.chat_model_available);
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-white">AI Workspace</h1>
-        <p className="mt-1 text-sm text-[var(--muted)]">
-          Multi-turn conversational workspace backed by PostgreSQL persistence and authenticated SSE
-          streaming.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-white">AI Workspace</h1>
+          <p className="mt-1 text-sm text-[var(--muted)]">
+            Hybrid RAG (PostgreSQL FTS + Qdrant) and local Ollama streaming backed by persisted SSE
+            runs.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <Badge variant={aiStatus?.qdrant.reachable ? "success" : "warning"}>
+            Vector Index: {aiStatus?.qdrant.reachable ? "Qdrant Ready" : "FTS Only"}
+          </Badge>
+          <Badge variant={ollamaReady ? "success" : "warning"}>
+            LLM:{" "}
+            {ollamaReady
+              ? aiStatus?.ollama.chat_model
+              : aiStatus?.ollama.reachable
+                ? `Model ${aiStatus.ollama.chat_model} missing`
+                : "Ollama Offline (Excerpt Fallback)"}
+          </Badge>
+        </div>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-12">
