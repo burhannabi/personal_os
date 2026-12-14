@@ -1,0 +1,254 @@
+import { getApiBaseUrl } from "@/lib/env";
+import { useAuthStore } from "@/stores/auth-store";
+import type {
+  ApiErrorEnvelope,
+  AuditLogListResponse,
+  CreateProjectPayload,
+  DocumentDetail,
+  DocumentListResponse,
+  HealthReadyResponse,
+  LoginPayload,
+  Project,
+  ProjectListResponse,
+  RegisterPayload,
+  TokenResponse,
+  UpdateDocumentPayload,
+  UpdateProjectPayload,
+  User,
+} from "@/types/api";
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly requestId: string | null;
+  readonly details: Record<string, unknown> | null;
+
+  constructor(
+    message: string,
+    opts: {
+      status: number;
+      code?: string;
+      requestId?: string | null;
+      details?: Record<string, unknown> | null;
+    },
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = opts.status;
+    this.code = opts.code ?? "api_error";
+    this.requestId = opts.requestId ?? null;
+    this.details = opts.details ?? null;
+  }
+}
+
+interface RequestOptions extends Omit<RequestInit, "body"> {
+  body?: unknown;
+  skipAuth?: boolean;
+}
+
+export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { body, headers: customHeaders, skipAuth = false, ...rest } = options;
+  const headers = new Headers(customHeaders);
+
+  if (body !== undefined && !(body instanceof FormData)) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  if (!skipAuth) {
+    const token = useAuthStore.getState().accessToken;
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+  }
+
+  const response = await fetch(`${getApiBaseUrl()}${path}`, {
+    ...rest,
+    headers,
+    body:
+      body === undefined
+        ? undefined
+        : body instanceof FormData
+          ? body
+          : JSON.stringify(body),
+  });
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  const contentType = response.headers.get("content-type") ?? "";
+  const isJson = contentType.includes("application/json");
+  const parsed: unknown = isJson ? await response.json() : await response.text();
+
+  if (!response.ok) {
+    if (!skipAuth && response.status === 401) {
+      useAuthStore.getState().clearAuth();
+    }
+
+    if (typeof parsed === "object" && parsed !== null && "error" in parsed) {
+      const envelope = parsed as ApiErrorEnvelope;
+      throw new ApiError(envelope.error.message, {
+        status: response.status,
+        code: envelope.error.code,
+        requestId: envelope.error.request_id ?? null,
+        details: envelope.error.details ?? null,
+      });
+    }
+
+    throw new ApiError(`Request failed with status ${response.status}`, {
+      status: response.status,
+    });
+  }
+
+  return parsed as T;
+}
+
+export async function apiFetchBlob(
+  path: string,
+): Promise<{ blob: Blob; contentType: string }> {
+  const headers = new Headers();
+  const token = useAuthStore.getState().accessToken;
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  const response = await fetch(`${getApiBaseUrl()}${path}`, { headers });
+  if (!response.ok) {
+    if (response.status === 401) {
+      useAuthStore.getState().clearAuth();
+    }
+    const contentType = response.headers.get("content-type") ?? "";
+    if (contentType.includes("application/json")) {
+      const envelope = (await response.json()) as ApiErrorEnvelope;
+      throw new ApiError(envelope.error.message, {
+        status: response.status,
+        code: envelope.error.code,
+        requestId: envelope.error.request_id ?? null,
+        details: envelope.error.details ?? null,
+      });
+    }
+    throw new ApiError(`Request failed with status ${response.status}`, {
+      status: response.status,
+    });
+  }
+
+  return {
+    blob: await response.blob(),
+    contentType: response.headers.get("content-type") ?? "application/octet-stream",
+  };
+}
+
+export const authApi = {
+  register: (payload: RegisterPayload) =>
+    apiFetch<User>("/api/v1/auth/register", {
+      method: "POST",
+      body: payload,
+      skipAuth: true,
+    }),
+
+  login: (payload: LoginPayload) =>
+    apiFetch<TokenResponse>("/api/v1/auth/login", {
+      method: "POST",
+      body: payload,
+      skipAuth: true,
+    }),
+
+  logout: () =>
+    apiFetch<void>("/api/v1/auth/logout", {
+      method: "POST",
+    }),
+
+  me: () => apiFetch<User>("/api/v1/auth/me"),
+};
+
+export const healthApi = {
+  ready: () => apiFetch<HealthReadyResponse>("/api/v1/health/ready", { skipAuth: true }),
+};
+
+export const auditApi = {
+  list: (params: { action?: string; limit?: number; offset?: number } = {}) => {
+    const query = new URLSearchParams();
+    if (params.action) query.set("action", params.action);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    return apiFetch<AuditLogListResponse>(`/api/v1/audit${qs ? `?${qs}` : ""}`);
+  },
+};
+
+export const projectsApi = {
+  list: (status?: "active" | "archived") => {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+    return apiFetch<ProjectListResponse>(`/api/v1/projects${qs}`);
+  },
+  create: (payload: CreateProjectPayload) =>
+    apiFetch<Project>("/api/v1/projects", {
+      method: "POST",
+      body: payload,
+    }),
+  update: (projectId: string, payload: UpdateProjectPayload) =>
+    apiFetch<Project>(`/api/v1/projects/${projectId}`, {
+      method: "PATCH",
+      body: payload,
+    }),
+  remove: (projectId: string) =>
+    apiFetch<void>(`/api/v1/projects/${projectId}`, {
+      method: "DELETE",
+    }),
+};
+
+export const documentsApi = {
+  list: (
+    params: {
+      projectId?: string;
+      sourceType?: string;
+      q?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) => {
+    const query = new URLSearchParams();
+    if (params.projectId) query.set("project_id", params.projectId);
+    if (params.sourceType) query.set("source_type", params.sourceType);
+    if (params.q) query.set("q", params.q);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    return apiFetch<DocumentListResponse>(`/api/v1/documents${qs ? `?${qs}` : ""}`);
+  },
+  get: (documentId: string) => apiFetch<DocumentDetail>(`/api/v1/documents/${documentId}`),
+  upload: (params: {
+    file: File;
+    projectId?: string | null;
+    title?: string;
+    isConfidential?: boolean;
+  }) => {
+    const form = new FormData();
+    form.append("file", params.file);
+    if (params.projectId) form.append("project_id", params.projectId);
+    if (params.title && params.title.trim()) form.append("title", params.title.trim());
+    form.append("is_confidential", String(Boolean(params.isConfidential)));
+    return apiFetch<DocumentDetail>("/api/v1/documents/upload", {
+      method: "POST",
+      body: form,
+    });
+  },
+  uploadVersion: (documentId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return apiFetch<DocumentDetail>(`/api/v1/documents/${documentId}/versions`, {
+      method: "POST",
+      body: form,
+    });
+  },
+  update: (documentId: string, payload: UpdateDocumentPayload) =>
+    apiFetch<DocumentDetail>(`/api/v1/documents/${documentId}`, {
+      method: "PATCH",
+      body: payload,
+    }),
+  getContent: (documentId: string) => apiFetchBlob(`/api/v1/documents/${documentId}/content`),
+  remove: (documentId: string) =>
+    apiFetch<void>(`/api/v1/documents/${documentId}`, {
+      method: "DELETE",
+    }),
+};
