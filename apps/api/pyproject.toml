@@ -6,14 +6,20 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.14.0",
     "asyncpg>=0.30.0",
+    "beautifulsoup4>=4.15.0",
     "email-validator>=2.2.0",
     "fastapi>=0.115.0",
     "greenlet>=3.1.1",
+    "markdown-it-py>=4.3.0",
+    "pandas>=3.1.2",
     "pwdlib[argon2]>=0.2.1",
     "pydantic>=2.10.0",
     "pydantic-settings>=2.7.0",
     "pyjwt>=2.10.0",
+    "pymupdf>=2.2",
+    "python-docx>=1.2.0",
     "python-multipart>=0.0.20",
+    "python-pptx>=1.0.2",
     "sqlalchemy[asyncio]>=2.0.36",
     "structlog>=24.4.0",
     "uvicorn[standard]>=0.32.0",
@@ -23,9 +29,11 @@ dependencies = [
 dev = [
     "httpx>=0.28.1",
     "mypy>=1.14.0",
+    "pandas-stubs>=3.1.2.261202",
     "pytest>=8.3.4",
     "pytest-asyncio>=0.25.0",
     "ruff>=0.9.0",
+    "types-beautifulsoup4>=4.12.0.20250516",
 ]
 
 [build-system]
@@ -53,6 +61,10 @@ strict = true
 plugins = ["pydantic.mypy"]
 warn_unused_configs = true
 exclude = ["alembic/"]
+
+[[tool.mypy.overrides]]
+module = ["pymupdf", "pymupdf.*", "docx", "docx.*", "pptx", "pptx.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

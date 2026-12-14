@@ -133,6 +133,53 @@ export interface CitationRef {
   title: string;
   source_type: string;
   version: number;
+  chunk_id?: string | null;
+  section?: string | null;
+  page_start?: number | null;
+  page_end?: number | null;
+  excerpt?: string | null;
+}
+
+export interface ChunkItem {
+  id: string;
+  document_id: string;
+  document_version_id: string;
+  chunk_index: number;
+  section: string | null;
+  page_start: number | null;
+  page_end: number | null;
+  content: string;
+  access_scope: string;
+  metadata_json: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ChunkListResponse {
+  items: ChunkItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface SearchHit {
+  chunk_id: string;
+  document_id: string;
+  document_title: string;
+  source_type: string;
+  project_id: string | null;
+  section: string | null;
+  page_start: number | null;
+  page_end: number | null;
+  snippet: string;
+  score: number;
+  is_confidential: boolean;
+  current_version: number;
+}
+
+export interface SearchResponse {
+  query: string;
+  items: SearchHit[];
+  total: number;
 }
 
 export interface MessageItem {

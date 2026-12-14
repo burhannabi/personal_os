@@ -2,6 +2,7 @@
 
 import { Bot, CheckCircle2, FileText, Loader2, Sparkles, User as UserIcon } from "lucide-react";
 import Link from "next/link";
+import { formatPageSpan } from "@/components/library/formatters";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
 import type { CitationRef, MessageItem, SseStepEvent } from "@/types/api";
@@ -119,20 +120,50 @@ function CitationStrip({ citations }: { citations: CitationRef[] }) {
       <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
         Supporting Sources
       </p>
-      <div className="flex flex-wrap gap-2">
-        {citations.map((cit) => (
-          <Link
-            key={`${cit.document_id}-v${cit.version}`}
-            href={`/library?doc=${encodeURIComponent(cit.document_id)}`}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs text-blue-300 transition-colors hover:border-blue-500/60 hover:bg-blue-500/10"
-          >
-            <FileText className="h-3 w-3" />
-            <span>{cit.title}</span>
-            <span className="text-[10px] text-[var(--muted)]">
-              {cit.source_type} · v{cit.version}
-            </span>
-          </Link>
-        ))}
+      <div className="space-y-2">
+        <div className="flex flex-wrap gap-2">
+          {citations.map((cit, idx) => {
+            const pageSpan = formatPageSpan(cit.page_start, cit.page_end);
+            const locationParts = [
+              `${cit.source_type} · v${cit.version}`,
+              cit.section ?? null,
+              pageSpan,
+            ].filter(Boolean);
+            return (
+              <Link
+                key={cit.chunk_id ? `${cit.document_id}-${cit.chunk_id}` : `${cit.document_id}-v${cit.version}-${idx}`}
+                href={`/library?doc=${encodeURIComponent(cit.document_id)}`}
+                title={cit.excerpt ?? undefined}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs text-blue-300 transition-colors hover:border-blue-500/60 hover:bg-blue-500/10"
+              >
+                <FileText className="h-3 w-3 shrink-0" />
+                <span>{cit.title}</span>
+                <span className="text-[10px] text-[var(--muted)]">
+                  {locationParts.join(" · ")}
+                </span>
+              </Link>
+            );
+          })}
+        </div>
+
+        {citations.some((cit) => Boolean(cit.excerpt)) ? (
+          <div className="space-y-1">
+            {citations
+              .filter((cit) => Boolean(cit.excerpt))
+              .slice(0, 3)
+              .map((cit, idx) => (
+                <p
+                  key={`excerpt-${cit.chunk_id ?? cit.document_id}-${idx}`}
+                  className="rounded-md border border-[var(--border)]/70 bg-[var(--surface)]/60 px-2.5 py-1.5 text-[11px] text-[var(--muted)]"
+                >
+                  <span className="font-medium text-white">{cit.title}</span>
+                  {cit.section ? <span className="text-blue-300"> ({cit.section})</span> : null}
+                  {": "}
+                  {cit.excerpt}
+                </p>
+              ))}
+          </div>
+        ) : null}
       </div>
     </div>
   );

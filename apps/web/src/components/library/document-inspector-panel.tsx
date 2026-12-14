@@ -1,9 +1,14 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Download, Eye, History, Lock, Trash2, Upload } from "lucide-react";
+import { Download, Eye, History, Layers, Lock, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { formatBytes, truncateHash } from "@/components/library/formatters";
+import {
+  formatBytes,
+  formatPageSpan,
+  indexStatusVariant,
+  truncateHash,
+} from "@/components/library/formatters";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,6 +35,10 @@ export function DocumentInspectorPanel({
   const detailQuery = useQuery({
     queryKey: ["documents", "detail", documentId],
     queryFn: () => documentsApi.get(documentId),
+    refetchInterval: (query) => {
+      const status = query.state.data?.index_status;
+      return status === "uploaded" || status === "processing" ? 1200 : false;
+    },
   });
 
   if (detailQuery.isPending) {
@@ -55,7 +64,7 @@ export function DocumentInspectorPanel({
   const doc = detailQuery.data;
   return (
     <DocumentInspectorBody
-      key={`${doc.id}-${doc.updated_at}`}
+      key={doc.id}
       doc={doc}
       projects={projects}
       onUpdated={() => {
@@ -83,6 +92,7 @@ function DocumentInspectorBody({
   const [projectId, setProjectId] = useState(doc.project_id ?? "");
   const [isConfidential, setIsConfidential] = useState(doc.is_confidential);
   const [savingMeta, setSavingMeta] = useState(false);
+  const [reindexing, setReindexing] = useState(false);
   const [uploadingVersion, setUploadingVersion] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -91,6 +101,13 @@ function DocumentInspectorBody({
 
   const isTextPreviewable = TEXT_PREVIEW_SOURCES.has(doc.source_type);
   const isPdfPreviewable = doc.source_type === "pdf";
+  const isIndexingInProgress =
+    doc.index_status === "uploaded" || doc.index_status === "processing";
+
+  const chunksQuery = useQuery({
+    queryKey: ["documents", "chunks", doc.id, doc.current_version, doc.index_status],
+    queryFn: () => documentsApi.chunks(doc.id, { limit: 25, offset: 0 }),
+  });
 
   const contentQuery = useQuery({
     queryKey: ["documents", "content", doc.id, doc.content_hash],
@@ -164,6 +181,21 @@ function DocumentInspectorBody({
     }
   }
 
+  async function handleReindex() {
+    setActionError(null);
+    setActionSuccess(null);
+    setReindexing(true);
+    try {
+      await documentsApi.reindex(doc.id);
+      setActionSuccess("Re-indexing queued.");
+      onUpdated();
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : "Failed to trigger re-indexing.");
+    } finally {
+      setReindexing(false);
+    }
+  }
+
   async function handleDelete() {
     setActionError(null);
     setDeleting(true);
@@ -184,6 +216,7 @@ function DocumentInspectorBody({
             <CardTitle className="truncate">{doc.title}</CardTitle>
             <Badge variant="info">v{doc.current_version}</Badge>
             <Badge variant="default">{doc.source_type}</Badge>
+            <Badge variant={indexStatusVariant(doc.index_status)}>{doc.index_status}</Badge>
             {doc.is_confidential ? (
               <Badge variant="warning">
                 <Lock className="mr-1 h-3 w-3" />
@@ -192,12 +225,21 @@ function DocumentInspectorBody({
             ) : null}
           </div>
           <CardDescription className="mt-1 font-mono text-[11px]">
-            SHA-256: {truncateHash(doc.content_hash)} · {formatBytes(doc.file_size_bytes)} · Status:{" "}
-            {doc.index_status}
+            SHA-256: {truncateHash(doc.content_hash)} · {formatBytes(doc.file_size_bytes)}
           </CardDescription>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            isLoading={reindexing || isIndexingInProgress}
+            onClick={handleReindex}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Re-index
+          </Button>
           <Button
             type="button"
             variant="secondary"
@@ -320,6 +362,55 @@ function DocumentInspectorBody({
             <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] p-3 text-xs text-[var(--muted)]">
               Inline browser preview is disabled for <span className="text-white">{doc.source_type}</span>{" "}
               files. Use the Download button above to inspect safely locally.
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-3 border-t border-[var(--border)] pt-4">
+          <div className="flex items-center justify-between">
+            <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
+              <Layers className="h-3.5 w-3.5" />
+              Parsed Chunks &amp; Sections ({chunksQuery.data?.total ?? 0})
+            </span>
+          </div>
+
+          {isIndexingInProgress ? (
+            <p className="text-xs text-amber-300">
+              Parsing and indexing document chunks in background...
+            </p>
+          ) : doc.index_status === "failed" ? (
+            <Alert variant="error">
+              Indexing failed for the current file. Inspect file integrity or click Re-index to
+              retry.
+            </Alert>
+          ) : chunksQuery.isPending ? (
+            <p className="text-xs text-[var(--muted)]">Loading parsed chunks...</p>
+          ) : chunksQuery.isError ? (
+            <Alert variant="error">Could not load parsed chunks.</Alert>
+          ) : !chunksQuery.data || chunksQuery.data.items.length === 0 ? (
+            <p className="text-xs text-[var(--muted)]">
+              No parsed text chunks indexed yet. Click Re-index to parse this document.
+            </p>
+          ) : (
+            <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+              {chunksQuery.data.items.map((chunk) => {
+                const pageSpan = formatPageSpan(chunk.page_start, chunk.page_end);
+                return (
+                  <div
+                    key={chunk.id}
+                    className="space-y-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)]/60 p-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="default">#{chunk.chunk_index + 1}</Badge>
+                      {chunk.section ? <Badge variant="info">{chunk.section}</Badge> : null}
+                      {pageSpan ? <Badge variant="default">{pageSpan}</Badge> : null}
+                    </div>
+                    <p className="whitespace-pre-wrap text-[var(--foreground)]/90 leading-relaxed">
+                      {chunk.content}
+                    </p>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

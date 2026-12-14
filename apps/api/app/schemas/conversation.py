@@ -14,6 +14,11 @@ class CitationRef(BaseModel):
     title: str
     source_type: str
     version: int = 1
+    chunk_id: str | None = None
+    section: str | None = None
+    page_start: int | None = None
+    page_end: int | None = None
+    excerpt: str | None = None
 
 
 class ChatRequest(BaseModel):

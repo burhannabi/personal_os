@@ -1,17 +1,22 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileText, Lock, Search } from "lucide-react";
+import { FileText, Lock, Search, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useState, type FormEvent } from "react";
 import { DocumentInspectorPanel } from "@/components/library/document-inspector-panel";
-import { formatBytes, truncateHash } from "@/components/library/formatters";
+import {
+  formatBytes,
+  formatPageSpan,
+  indexStatusVariant,
+  truncateHash,
+} from "@/components/library/formatters";
 import { ProjectSidebarPanel } from "@/components/library/project-sidebar-panel";
 import { UploadDocumentCard } from "@/components/library/upload-document-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { documentsApi, projectsApi } from "@/lib/api-client";
+import { documentsApi, projectsApi, searchApi } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 
 const SOURCE_TYPE_OPTIONS = [
@@ -34,6 +39,8 @@ function KnowledgeLibraryContent() {
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [sourceTypeFilter, setSourceTypeFilter] = useState("");
   const [searchText, setSearchText] = useState("");
+  const [contentQueryInput, setContentQueryInput] = useState("");
+  const [submittedContentQuery, setSubmittedContentQuery] = useState("");
   const [offset, setOffset] = useState(0);
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(() =>
     searchParams.get("doc"),
@@ -54,12 +61,47 @@ function KnowledgeLibraryContent() {
         limit: PAGE_SIZE,
         offset,
       }),
+    refetchInterval: (query) => {
+      const hasPending = query.state.data?.items.some(
+        (doc) => doc.index_status === "uploaded" || doc.index_status === "processing",
+      );
+      return hasPending ? 1200 : false;
+    },
+  });
+
+  const contentSearchQuery = useQuery({
+    queryKey: [
+      "search",
+      "chunks",
+      submittedContentQuery,
+      selectedProjectId,
+      sourceTypeFilter,
+    ],
+    enabled: submittedContentQuery.length > 0,
+    queryFn: () =>
+      searchApi.query({
+        q: submittedContentQuery,
+        projectId: selectedProjectId ?? undefined,
+        sourceType: sourceTypeFilter || undefined,
+        limit: 10,
+      }),
   });
 
   function invalidateLibrary() {
     void queryClient.invalidateQueries({ queryKey: ["projects"] });
     void queryClient.invalidateQueries({ queryKey: ["documents"] });
+    void queryClient.invalidateQueries({ queryKey: ["search"] });
     void queryClient.invalidateQueries({ queryKey: ["audit"] });
+  }
+
+  function handleContentSearchSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSubmittedContentQuery(contentQueryInput.trim());
+  }
+
+  function clearContentSearch() {
+    setContentQueryInput("");
+    setSubmittedContentQuery("");
   }
 
   const projects = projectsQuery.data?.items ?? [];
@@ -99,6 +141,99 @@ function KnowledgeLibraryContent() {
               invalidateLibrary();
             }}
           />
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Search Indexed Content</CardTitle>
+              <CardDescription>
+                Full-text search across parsed sections, tables, and exact identifiers (scoped by
+                active project and type filters).
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <form onSubmit={handleContentSearchSubmit} className="flex flex-wrap gap-2">
+                <div className="relative flex-1 min-w-[220px]">
+                  <Search className="pointer-events-none absolute top-3 left-3 h-4 w-4 text-[var(--muted)]" />
+                  <input
+                    type="search"
+                    aria-label="Search indexed content"
+                    placeholder="Search inside documents (e.g. ATG-1042, PostgreSQL, Qdrant)..."
+                    value={contentQueryInput}
+                    onChange={(e) => setContentQueryInput(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] pr-3 pl-9 text-sm text-white placeholder:text-[var(--muted)] focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <Button type="submit" size="sm" isLoading={contentSearchQuery.isFetching}>
+                  Search Content
+                </Button>
+                {submittedContentQuery ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={clearContentSearch}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Clear
+                  </Button>
+                ) : null}
+              </form>
+
+              {submittedContentQuery ? (
+                contentSearchQuery.isPending ? (
+                  <p className="text-xs text-[var(--muted)]">Searching indexed chunks...</p>
+                ) : contentSearchQuery.isError ? (
+                  <p className="text-xs text-red-400">
+                    Failed to search indexed document content.
+                  </p>
+                ) : !contentSearchQuery.data || contentSearchQuery.data.items.length === 0 ? (
+                  <p className="text-xs text-[var(--muted)]">
+                    No indexed chunks matched &ldquo;{submittedContentQuery}&rdquo;.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    <p className="text-xs text-[var(--muted)]">
+                      {contentSearchQuery.data.total}{" "}
+                      {contentSearchQuery.data.total === 1 ? "match" : "matches"} for &ldquo;
+                      {contentSearchQuery.data.query}&rdquo;
+                    </p>
+                    <div className="space-y-2">
+                      {contentSearchQuery.data.items.map((hit) => {
+                        const pageSpan = formatPageSpan(hit.page_start, hit.page_end);
+                        return (
+                          <button
+                            key={hit.chunk_id}
+                            type="button"
+                            onClick={() => setSelectedDocumentId(hit.document_id)}
+                            className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)]/60 p-3 text-left transition-colors hover:border-blue-500/40 hover:bg-blue-600/10"
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-semibold text-white">
+                                {hit.document_title}
+                              </span>
+                              <Badge variant="default">{hit.source_type}</Badge>
+                              <Badge variant="info">v{hit.current_version}</Badge>
+                              {hit.section ? <Badge variant="info">{hit.section}</Badge> : null}
+                              {pageSpan ? <Badge variant="default">{pageSpan}</Badge> : null}
+                              {hit.is_confidential ? (
+                                <Badge variant="warning">
+                                  <Lock className="mr-1 h-3 w-3" />
+                                  Confidential
+                                </Badge>
+                              ) : null}
+                            </div>
+                            <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">
+                              {hit.snippet}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )
+              ) : null}
+            </CardContent>
+          </Card>
 
           <Card>
             <CardHeader className="flex flex-wrap items-center justify-between gap-3 sm:flex-row">
@@ -212,7 +347,9 @@ function KnowledgeLibraryContent() {
                                 {truncateHash(doc.content_hash)}
                               </td>
                               <td className="py-2.5">
-                                <Badge variant="success">{doc.index_status}</Badge>
+                                <Badge variant={indexStatusVariant(doc.index_status)}>
+                                  {doc.index_status}
+                                </Badge>
                               </td>
                             </tr>
                           );

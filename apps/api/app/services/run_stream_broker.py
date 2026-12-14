@@ -13,6 +13,7 @@ class RunStreamBroker:
     def __init__(self) -> None:
         self._conditions: dict[UUID, asyncio.Condition] = defaultdict(asyncio.Condition)
         self._tasks: set[asyncio.Task[None]] = set()
+        self.outbox_lock = asyncio.Lock()
 
     def spawn(self, coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         """Launch a tracked background task cleaned up automatically on completion."""

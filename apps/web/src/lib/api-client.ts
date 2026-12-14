@@ -5,6 +5,7 @@ import type {
   AuditLogListResponse,
   ChatRequest,
   ChatStartResponse,
+  ChunkListResponse,
   ConversationDetail,
   ConversationListResponse,
   CreateProjectPayload,
@@ -15,6 +16,7 @@ import type {
   Project,
   ProjectListResponse,
   RegisterPayload,
+  SearchResponse,
   TokenResponse,
   UpdateDocumentPayload,
   UpdateProjectPayload,
@@ -251,10 +253,43 @@ export const documentsApi = {
       body: payload,
     }),
   getContent: (documentId: string) => apiFetchBlob(`/api/v1/documents/${documentId}/content`),
+  reindex: (documentId: string) =>
+    apiFetch<DocumentDetail>(`/api/v1/documents/${documentId}/reindex`, {
+      method: "POST",
+    }),
+  chunks: (documentId: string, params: { limit?: number; offset?: number } = {}) => {
+    const query = new URLSearchParams();
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    return apiFetch<ChunkListResponse>(
+      `/api/v1/documents/${documentId}/chunks${qs ? `?${qs}` : ""}`,
+    );
+  },
   remove: (documentId: string) =>
     apiFetch<void>(`/api/v1/documents/${documentId}`, {
       method: "DELETE",
     }),
+};
+
+export const searchApi = {
+  query: (params: {
+    q: string;
+    projectId?: string;
+    sourceType?: string;
+    includeConfidential?: boolean;
+    limit?: number;
+  }) => {
+    const query = new URLSearchParams();
+    query.set("q", params.q);
+    if (params.projectId) query.set("project_id", params.projectId);
+    if (params.sourceType) query.set("source_type", params.sourceType);
+    if (params.includeConfidential !== undefined) {
+      query.set("include_confidential", String(params.includeConfidential));
+    }
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    return apiFetch<SearchResponse>(`/api/v1/search?${query.toString()}`);
+  },
 };
 
 export const chatApi = {

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.exceptions import NotFoundError
 from app.models.conversation import Conversation
+from app.repositories.chunk_repository import ChunkRepository, build_snippet
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.document_repository import DocumentRepository
 from app.repositories.project_repository import ProjectRepository
@@ -136,9 +137,17 @@ async def execute_phase1_chat_run(
             },
         )
 
-        # Look up real user documents in scope (PostgreSQL metadata grounding)
+        # Look up matching chunks via PostgreSQL FTS and fall back to document metadata
         async with session_factory() as read_session:
+            chunk_repo = ChunkRepository(read_session)
             doc_repo = DocumentRepository(read_session)
+            chunk_hits = await chunk_repo.search_lexical(
+                user_id=user_id,
+                query=question,
+                project_id=project_id,
+                relaxed_or=True,
+                limit=5,
+            )
             docs_rows, total_docs = await doc_repo.list_for_user(
                 user_id=user_id,
                 project_id=project_id,
@@ -146,27 +155,47 @@ async def execute_phase1_chat_run(
                 offset=0,
             )
 
-        keywords = set(_WORD_RE.findall(question.lower()))
         matched_citations: list[dict[str, Any]] = []
-        for doc, version in docs_rows:
-            title_words = set(_WORD_RE.findall(doc.title.lower()))
-            if keywords & title_words or project_id is not None:
+        if chunk_hits:
+            for hit in chunk_hits:
                 matched_citations.append(
                     {
-                        "document_id": str(doc.id),
-                        "title": doc.title,
-                        "source_type": doc.source_type,
-                        "version": version,
+                        "document_id": str(hit.chunk.document_id),
+                        "title": hit.document_title,
+                        "source_type": hit.source_type,
+                        "version": hit.current_version,
+                        "chunk_id": str(hit.chunk.id),
+                        "section": hit.chunk.section,
+                        "page_start": hit.chunk.page_start,
+                        "page_end": hit.chunk.page_end,
+                        "excerpt": build_snippet(hit.chunk.content, question, max_len=220),
                     }
                 )
-            if len(matched_citations) >= 5:
-                break
+        else:
+            keywords = set(_WORD_RE.findall(question.lower()))
+            for doc, version in docs_rows:
+                title_words = set(_WORD_RE.findall(doc.title.lower()))
+                if keywords & title_words or project_id is not None:
+                    matched_citations.append(
+                        {
+                            "document_id": str(doc.id),
+                            "title": doc.title,
+                            "source_type": doc.source_type,
+                            "version": version,
+                        }
+                    )
+                if len(matched_citations) >= 5:
+                    break
 
         await next_event(
             "step",
             {
                 "step": "context_lookup",
-                "label": f"Checked Knowledge Library ({total_docs} indexed candidate docs)",
+                "label": (
+                    f"Lexical retrieval matched {len(chunk_hits)} chunks across {total_docs} docs"
+                    if chunk_hits
+                    else f"Checked Knowledge Library ({total_docs} candidate docs)"
+                ),
                 "status": "completed",
                 "matched_documents": len(matched_citations),
             },
@@ -182,27 +211,51 @@ async def execute_phase1_chat_run(
         )
 
         scope_desc = "selected project workspace" if project_id else "full Knowledge Library"
-        if matched_citations:
+        if chunk_hits:
+            evidence_lines: list[str] = []
+            for c in matched_citations:
+                loc_parts: list[str] = []
+                if c.get("section"):
+                    loc_parts.append(f"Section: {c['section']}")
+                if c.get("page_start") is not None:
+                    p_end = c.get("page_end")
+                    page_label = (
+                        f"p. {c['page_start']}"
+                        if p_end is None or p_end == c["page_start"]
+                        else f"pp. {c['page_start']}–{p_end}"
+                    )
+                    loc_parts.append(page_label)
+                loc = f" ({', '.join(loc_parts)})" if loc_parts else ""
+                excerpt = c.get("excerpt") or ""
+                evidence_lines.append(f"- **{c['title']}**{loc}: {excerpt}")
+            evidence_block = "\n".join(evidence_lines)
+            answer_text = (
+                f'Evidence retrieved for "{question}" ({scope_desc}):\n\n'
+                f"**Retrieved Knowledge Excerpts (PostgreSQL FTS)**:\n{evidence_block}\n\n"
+                "Semantic vector retrieval (Qdrant) and local Ollama answer synthesis "
+                "will build on these exact section/page citations in the next slice."
+            )
+        elif matched_citations:
             doc_bullets = "\n".join(
                 f"- **{c['title']}** ({c['source_type']}, v{c['version']})"
                 for c in matched_citations
             )
             answer_text = (
                 f'Received your prompt: "{question}"\n\n'
-                f"**Phase 1 Workspace Status**: Your turn has been persisted in PostgreSQL "
+                f"**Workspace Status**: Your turn has been persisted in PostgreSQL "
                 f"and scoped to your {scope_desc} ({total_docs} documents available).\n\n"
                 f"**Matching Knowledge Library Documents**:\n{doc_bullets}\n\n"
-                "Full semantic/hybrid chunk retrieval (Qdrant) and local Ollama synthesis "
-                "activate in Phase 2."
+                "Full semantic vector retrieval (Qdrant) and local Ollama synthesis "
+                "activate in the next Phase 2 slice."
             )
         else:
             answer_text = (
                 f'Received your prompt: "{question}"\n\n'
-                f"**Phase 1 Workspace Status**: Your turn has been persisted in PostgreSQL "
+                f"**Workspace Status**: Your turn has been persisted in PostgreSQL "
                 f"and scoped to your {scope_desc} ({total_docs} documents currently uploaded).\n\n"
-                "Upload project documents in the Knowledge Library to link sources here. "
-                "Full semantic/hybrid chunk retrieval (Qdrant) and local Ollama synthesis "
-                "activate in Phase 2."
+                "Upload project documents in the Knowledge Library to index searchable chunks. "
+                "Semantic vector retrieval (Qdrant) and local Ollama synthesis "
+                "activate in the next Phase 2 slice."
             )
 
         # Stream answer cleanly in small word chunks
