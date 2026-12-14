@@ -39,7 +39,13 @@ async def test_readiness_probe_returns_503_on_db_error(
     assert body["error"]["details"] == {"database": "unreachable"}
 
 
-def test_settings_rejects_short_or_default_prod_secret() -> None:
+def test_settings_rejects_short_or_default_prod_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+    monkeypatch.delenv("POSTGRES_PASSWORD", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
     with pytest.raises(ValidationError):
         Settings(_env_file=None, environment="development", jwt_secret_key="too-short")
 
