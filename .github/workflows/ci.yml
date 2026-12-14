@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend Lint, Typecheck, Migrations & Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: personal_os
+          POSTGRES_PASSWORD: personal_os_ci_password
+          POSTGRES_DB: personal_os
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U personal_os -d personal_os"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      ENVIRONMENT: test
+      POSTGRES_USER: personal_os
+      POSTGRES_PASSWORD: personal_os_ci_password
+      POSTGRES_DB: personal_os
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: 5432
+      DATABASE_URL: postgresql+asyncpg://personal_os:personal_os_ci_password@127.0.0.1:5432/personal_os
+      JWT_SECRET_KEY: ci-only-secret-key-at-least-32-characters-long
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install backend dependencies
+        working-directory: apps/api
+        run: uv sync --frozen --python 3.12
+
+      - name: Run Ruff lint and formatting checks
+        working-directory: apps/api
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Run mypy strict type checks
+        working-directory: apps/api
+        run: uv run mypy app tests
+
+      - name: Verify Alembic migrations and zero schema drift
+        working-directory: apps/api
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
+
+      - name: Run pytest integration suite
+        working-directory: apps/api
+        run: uv run pytest -v
+
+      - name: Audit production Python dependencies
+        working-directory: apps/api
+        run: |
+          uv export --no-hashes --no-dev --no-emit-project -o /tmp/api-reqs.txt
+          uvx --python 3.12 pip-audit -r /tmp/api-reqs.txt
+
+  frontend:
+    name: Frontend Lint, Typecheck & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: apps/web
+        run: npm ci
+
+      - name: Audit production npm dependencies
+        working-directory: apps/web
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Run ESLint
+        working-directory: apps/web
+        run: npm run lint
+
+      - name: Run TypeScript typecheck
+        working-directory: apps/web
+        run: npm run typecheck
+
+      - name: Run production Next.js build
+        working-directory: apps/web
+        env:
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
+        run: npm run build
+
+  container-smoke:
+    name: Docker Build & Full-Stack Smoke Test
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose configuration
+        run: docker compose config --quiet
+
+      - name: Build and start containerized stack
+        env:
+          POSTGRES_PASSWORD: personal_os_ci_password
+          JWT_SECRET_KEY: ci-only-secret-key-at-least-32-characters-long
+        run: docker compose up -d --build --wait
+
+      - name: Run containerized end-to-end smoke checks
+        run: ./scripts/smoke-containers.sh
+
+      - name: Collect container logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Tear down containers and volumes
+        if: always()
+        run: docker compose down -v

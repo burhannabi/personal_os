@@ -1,13 +1,25 @@
-.PHONY: db-up db-down db-logs api-sync api-migrate api-dev api-lint api-typecheck api-test web-install web-dev web-lint web-typecheck web-build check
+.PHONY: db-up db-down db-logs up down docker-build docker-smoke api-sync api-migrate api-dev api-lint api-typecheck api-test web-install web-dev web-lint web-typecheck web-build check
 
 db-up:
-	docker compose up -d postgres
+	docker compose up -d postgres --wait
 
 db-down:
 	docker compose down
 
 db-logs:
 	docker compose logs -f postgres
+
+up:
+	docker compose up -d --build --wait
+
+down:
+	docker compose down
+
+docker-build:
+	docker compose build
+
+docker-smoke:
+	./scripts/smoke-containers.sh
 
 api-sync:
 	cd apps/api && uv sync
